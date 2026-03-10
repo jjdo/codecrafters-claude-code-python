@@ -51,6 +51,12 @@ def main():
     # You can use print statements as follows for debugging, they'll be visible when running tests.
     # print("Logs from your program will appear here!", file=sys.stderr)
 
+    print(
+        "chat.choices[0].message ->",
+        type(chat.choices[0].message),
+        chat.choices[0].message,
+        file=sys.stderr,
+    )
     # In this challenge, there is alwyays only one choice.
     if tool := extract_tool_calls(chat.choices[0].message):
         # Call it
