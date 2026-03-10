@@ -28,6 +28,8 @@ def main():
     messages = [{"role": "user", "content": args.p}]
 
     while True:
+        print("=== Calling model with", messages, file=sys.stderr)
+
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
@@ -139,9 +141,9 @@ class WriteTool(Tool):
 
     def __call__(self):
         with open(self.file_path, "w") as f:
-            return f.write(self.content)
-        # ??
-        return self.content
+            f.write(self.content)
+            # ??
+            return self.content
 
 
 # Parse the reponse message and extract any tool calls found or None if none found.
