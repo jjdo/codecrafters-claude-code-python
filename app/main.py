@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable
 
 from openai import OpenAI
+# REFACTOR: Use types from openai.types.chat import ChatCompletion, ChatCompletionMessageToolCall
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
@@ -20,48 +21,69 @@ def main():
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
-    chat = client.chat.completions.create(
-        model="anthropic/claude-haiku-4.5",
-        messages=[{"role": "user", "content": args.p}],
-        tools=[
-            {
-                "type": "function",
-                "function": {
-                    "name": "Read",
-                    "description": "Read and return the contents of a file",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "file_path": {
-                                "type": "string",
-                                "description": "The path to the file to read",
-                            }
+    messages = [{"role": "user", "content": args.p}]
+
+    for i in range(0, 50):  # To stop conversation.
+        chat = client.chat.completions.create(
+            model="anthropic/claude-haiku-4.5",
+            messages=messages,
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "Read",
+                        "description": "Read and return the contents of a file",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "file_path": {
+                                    "type": "string",
+                                    "description": "The path to the file to read",
+                                }
+                            },
+                            "required": ["file_path"],
                         },
-                        "required": ["file_path"],
                     },
-                },
-            }
-        ],
-    )
+                }
+            ],
+        )
 
-    if not chat.choices or len(chat.choices) == 0:
-        raise RuntimeError("no choices in response")
+        if not chat.choices:
+            raise RuntimeError("no choices in response")
 
-    # You can use print statements as follows for debugging, they'll be visible when running tests.
-    # print("Logs from your program will appear here!", file=sys.stderr)
+        # You can use print statements as follows for debugging, they'll be visible when running tests.
+        # print("Logs from your program will appear here!", file=sys.stderr)
 
-    print(
-        "chat.choices[0].message ->",
-        type(chat.choices[0].message),
-        chat.choices[0].message,
-        file=sys.stderr,
-    )
-    # In this challenge, there is alwyays only one choice.
-    if tool := extract_tool_calls(chat.choices[0].message):
-        # Call it
-        print(tool[0]())
-    else:
-        print(chat.choices[0].message.content)
+        if chat.choices[0].finish_reason == "stop":
+            break
+
+        # In this challenge, there is alwyays only one choice.
+        message = chat.choices[0].message
+
+        # Add the response message to messages.
+        model_p = message.model_dump()
+        print("+++ Message is", model_p, file=sys.stderr)
+        messages.append(model_p)
+
+        # Execute any tools and store results. Terminate the agent loop when there are no more tool calls.
+        if tools := extract_tool_calls(message):
+            for tool in tools:
+                result = tool()
+                print(
+                    "+++ Tool ",
+                    (tool.id, tool.name),
+                    "result is",
+                    result,
+                    file=sys.stderr,
+                )
+                messages.append(
+                    {"role": "tool", "tool_call_id": tool.id, "content": result}
+                )
+        else:
+            break
+
+    # Print the final message content
+    print(messages[-1]["content"])
 
 
 class Tool(Callable):
@@ -76,8 +98,11 @@ class Tool(Callable):
 class ReadTool(Tool):
     file_path: str
 
-    def __init__(self, id: str, name: str, file_path: str):
+    def __init__(self, id: str, name: str, **kwargs):
         super().__init__(id, name)
+        # TODO: Use pydantic model ?
+        if not (file_path := kwargs.get("file_path")):
+            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
         self.file_path = file_path
 
     def __call__(self):
@@ -88,15 +113,24 @@ class ReadTool(Tool):
 # Parse the reponse message and extract any tool calls found or None if none found.
 # NOTE: message is a opai.types.ChatCompletionMessage (pydantic model)
 def extract_tool_calls(message) -> list[Tool] | None:
-    if tools_calls := message.tool_calls:
-        # At present we only extract the first tool call.
-        tool_call = tools_calls[0]
-        if tool_call.type == "function":
-            function_info = tool_call.function
-            if (name := function_info.name).lower() == "read":
-                return [
-                    ReadTool(tool_call.id, name, **json.loads(function_info.arguments))
-                ]
+    if tool_calls := message.tool_calls:
+        # tool_call is a openapi.ChatCompletionMessageToolCall model
+        def make_tool(tool_call):
+            if tool_call.type == "function":
+                name = tool_call.function.name
+                match name.lower():
+                    case "read":
+                        return ReadTool(
+                            tool_call.id,
+                            name,
+                            **json.loads(tool_call.function.arguments),
+                        )
+                    case _:
+                        raise RuntimeError("function tool '{name}' not implemented")
+            else:
+                raise RuntimeError("custom tools not supported")
+
+        return list(map(make_tool, tool_calls))
 
     return None
 
