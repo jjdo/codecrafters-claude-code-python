@@ -121,11 +121,9 @@ class BashTool(Tool):
         self.command = command.split(" ")
 
     def __call__(self) -> str:
-        debug("bash tool", self.command)
         cp = subprocess.run(
             self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
-        debug("result", cp)
         return (
             cp.stdout
             if cp.returncode == 0
