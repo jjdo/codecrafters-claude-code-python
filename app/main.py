@@ -1,6 +1,9 @@
 import argparse
+import json
 import os
 import sys
+from collections.abc import Callable
+from typing import Self
 
 from openai import OpenAI
 
@@ -46,8 +49,52 @@ def main():
         raise RuntimeError("no choices in response")
 
     # You can use print statements as follows for debugging, they'll be visible when running tests.
-    print("Logs from your program will appear here!", file=sys.stderr)
-    print(chat.choices[0].message.content)
+    # print("Logs from your program will appear here!", file=sys.stderr)
+
+    # In this challenge, there is alwyays only one choice.
+    if tool := extract_tool_calls(chat.choices[0].message):
+        # Call it
+        print(tool())
+    else:
+        print(chat.choices[0].message.content)
+
+
+class Tool(Callable):
+    id: str
+    name: str
+
+    def __init__(self, id: str, name: str):
+        self.id = id
+        self.name = name
+
+
+class ReadTool(Tool):
+    file_path: str
+
+    def __init__(self, id: str, name: str, file_path: str):
+        super().__init__(id, name)
+        self.file_path = file_path
+
+    def __call__(self):
+        with open(self.file_path) as f:
+            return f.read(-1)
+
+
+# Parse the reponse message and extract any tool calls found or None if none found.
+def extract_tool_calls(message: dict) -> list[Tool] | None:
+    if tools_calls := message.get("tool_calls"):
+        # At present we only extract the first tool call.
+        tool_call = tools_calls[0]
+        # Duck into the struct instead of using the "type" field,
+        if function_info := tool_call.get("function"):
+            if (name := function_info["name"]).lower() == "read":
+                return [
+                    ReadTool(
+                        tool_call["id"], name, **json.loads(function_info["arguments"])
+                    )
+                ]
+
+    return None
 
 
 if __name__ == "__main__":
