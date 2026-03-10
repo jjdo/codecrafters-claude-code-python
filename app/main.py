@@ -59,7 +59,7 @@ def main():
     # In this challenge, there is alwyays only one choice.
     if tool := extract_tool_calls(chat.choices[0].message):
         # Call it
-        print(tool())
+        print(tool[0]())
     else:
         print(chat.choices[0].message.content)
 
