@@ -10,6 +10,46 @@ from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCa
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
 
+READ_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "Read",
+        "description": "Read and return the contents of a file",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "The path to the file to read",
+                }
+            },
+            "required": ["file_path"],
+        },
+    },
+}
+
+WRITE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "Write",
+        "description": "Write content to a file",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "The path of the file to write to",
+                },
+                "content": {
+                    "type": "string",
+                    "description": "The content to write to the file",
+                },
+            },
+            "required": ["file_path", "content"],
+        },
+    },
+}
+
 
 # DEBUG PRINT:
 # print("Logs from your program will appear here!", file=sys.stderr)
@@ -28,51 +68,10 @@ def main():
     messages = [{"role": "user", "content": args.p}]
 
     while True:
-        print("=== Calling model with", messages, file=sys.stderr)
-
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
-            tools=[
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "Read",
-                        "description": "Read and return the contents of a file",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "file_path": {
-                                    "type": "string",
-                                    "description": "The path to the file to read",
-                                }
-                            },
-                            "required": ["file_path"],
-                        },
-                    },
-                },
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "Write",
-                        "description": "Write content to a file",
-                        "parameters": {
-                            "type": "object",
-                            "properties": {
-                                "file_path": {
-                                    "type": "string",
-                                    "description": "The path of the file to write to",
-                                },
-                                "content": {
-                                    "type": "string",
-                                    "description": "The content to write to the file",
-                                },
-                            },
-                            "required": ["file_path", "content"],
-                        },
-                    },
-                },
-            ],
+            tools=[READ_TOOL, WRITE_TOOL],
         )
 
         if not chat.choices:
@@ -84,18 +83,18 @@ def main():
         # Add the response message to messages.
         messages.append(cc_message.model_dump())
 
-        # Execute any tools and store results. Terminate the agent loop when there are no more tool calls.
-        if tools := extract_tool_calls(cc_message):
-            for tool in tools:
-                result = tool()
-                messages.append(
-                    {"role": "tool", "tool_call_id": tool.id, "content": result}
-                )
+        # Extract and execute tools. Terminate the agent loop when there are no more tool calls.
+        if not (tools := extract_tool_calls(cc_message)):
+            break
 
-            # This will be the last response the model wants to send us. Stop.
-            if chat.choices[0].finish_reason == "stop":
-                break
-        else:
+        for tool in tools:
+            result = tool()
+            messages.append(
+                {"role": "tool", "tool_call_id": tool.id, "content": result}
+            )
+
+        # This will be the last response the model wants to send us. Stop.
+        if chat.choices[0].finish_reason == "stop":
             break
 
     # Print the final message content
@@ -142,19 +141,18 @@ class WriteTool(Tool):
     def __call__(self):
         with open(self.file_path, "w") as f:
             f.write(self.content)
-            # ??
             return self.content
 
 
 # Parse the reponse message and extract any tool calls found or None if none found.
-# NOTE: message is a opai.types.ChatCompletionMessage (pydantic model)
 def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
     if tool_calls := message.tool_calls:
-        # tool_call is a openapi.ChatCompletionMessageToolCall model
+
         def make_tool(tool_call: ChatCompletionMessageToolCall):
             if tool_call.type == "function":
                 name = tool_call.function.name
                 kwargs = json.loads(tool_call.function.arguments)
+
                 match name.lower():
                     case "read":
                         return ReadTool(tool_call.id, name, **kwargs)
