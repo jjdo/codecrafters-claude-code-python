@@ -118,7 +118,7 @@ class BashTool(Tool):
         super().__init__(id, name)
         if not (command := kwargs.get("command")):
             raise ValueError(f"Expected 'command' argument, got {kwargs}")
-        self.commad = command.split(" ")
+        self.command = command.split(" ")
 
     def __call__(self) -> str:
         debug("bash tool", self.command)
