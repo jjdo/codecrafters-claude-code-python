@@ -3,7 +3,6 @@ import json
 import os
 import sys
 from collections.abc import Callable
-from typing import Self
 
 from openai import OpenAI
 
@@ -87,17 +86,16 @@ class ReadTool(Tool):
 
 
 # Parse the reponse message and extract any tool calls found or None if none found.
-def extract_tool_calls(message: dict) -> list[Tool] | None:
-    if tools_calls := message.get("tool_calls"):
+# NOTE: message is a opai.types.ChatCompletionMessage (pydantic model)
+def extract_tool_calls(message) -> list[Tool] | None:
+    if tools_calls := message.tool_calls:
         # At present we only extract the first tool call.
         tool_call = tools_calls[0]
-        # Duck into the struct instead of using the "type" field,
-        if function_info := tool_call.get("function"):
-            if (name := function_info["name"]).lower() == "read":
+        if tool_call.type == "function":
+            function_info = tool_call.function
+            if (name := function_info.name).lower() == "read":
                 return [
-                    ReadTool(
-                        tool_call["id"], name, **json.loads(function_info["arguments"])
-                    )
+                    ReadTool(tool_call.id, name, **json.loads(function_info.arguments))
                 ]
 
     return None
