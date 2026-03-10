@@ -121,9 +121,11 @@ class BashTool(Tool):
         self.commad = command.split(" ")
 
     def __call__(self) -> str:
+        debug("bash tool", self.command)
         cp = subprocess.run(
             self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
+        debug("result", cp)
         return (
             cp.stdout
             if cp.returncode == 0
@@ -133,8 +135,9 @@ class BashTool(Tool):
 
 # main ------------------------------------------------------------------------
 
-# DEBUG PRINT:
-# print("Logs from your program will appear here!", file=sys.stderr)
+
+def debug(*args):
+    print("===", *args, file=sys.stderr)
 
 
 def main():
