@@ -24,6 +24,7 @@ def main():
     messages = [{"role": "user", "content": args.p}]
 
     for i in range(0, 50):  # To stop conversation.
+        print("+++ Sending", messages, "...")
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
