@@ -48,7 +48,28 @@ def main():
                             "required": ["file_path"],
                         },
                     },
-                }
+                },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "Write",
+                        "description": "Write content to a file",
+                        "parameters": {
+                            "type": "object",
+                            "required": ["file_path", "content"],
+                            "properties": {
+                                "file_path": {
+                                    "type": "string",
+                                    "description": "The path of the file to write to",
+                                },
+                                "content": {
+                                    "type": "string",
+                                    "description": "The content to write to the file",
+                                },
+                            },
+                        },
+                    },
+                },
             ],
         )
 
@@ -103,6 +124,26 @@ class ReadTool(Tool):
             return f.read()
 
 
+class WriteTool(Tool):
+    file_path: str
+    content: str
+
+    def __init__(self, id: str, name: str, **kwargs):
+        super().__init__(id, name)
+        if not (file_path := kwargs.get("file_path")):
+            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
+        if not (content := kwargs.get("content")):
+            raise ValueError(f"Expected 'content' argument, got {kwargs}")
+        self.file_path = file_path
+        self.content = content
+
+    def __call__(self):
+        with open(self.file_path, "w") as f:
+            return f.write(self.content)
+        # ??
+        return self.content
+
+
 # Parse the reponse message and extract any tool calls found or None if none found.
 # NOTE: message is a opai.types.ChatCompletionMessage (pydantic model)
 def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
@@ -111,13 +152,12 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
         def make_tool(tool_call: ChatCompletionMessageToolCall):
             if tool_call.type == "function":
                 name = tool_call.function.name
+                kwargs = json.loads(tool_call.function.arguments)
                 match name.lower():
                     case "read":
-                        return ReadTool(
-                            tool_call.id,
-                            name,
-                            **json.loads(tool_call.function.arguments),
-                        )
+                        return ReadTool(tool_call.id, name, **kwargs)
+                    case "write":
+                        return WriteTool(tool_call.id, name, **kwargs)
                     case _:
                         raise RuntimeError("function tool '{name}' not implemented")
             else:
