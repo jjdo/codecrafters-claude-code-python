@@ -105,7 +105,8 @@ class ReadTool(Tool):
 
     def __call__(self):
         with open(self.file_path) as f:
-            return f.read(-1)
+            print("+++ ReadTool reading ", self.file_path, file=sys.stderr)
+            return f.read()
 
 
 # Parse the reponse message and extract any tool calls found or None if none found.
@@ -114,6 +115,7 @@ def extract_tool_calls(message) -> list[Tool] | None:
     if tool_calls := message.tool_calls:
         # tool_call is a openapi.ChatCompletionMessageToolCall model
         def make_tool(tool_call):
+            print("+++ make_tool() ", tool_call, file=sys.stderr)
             if tool_call.type == "function":
                 name = tool_call.function.name
                 match name.lower():
