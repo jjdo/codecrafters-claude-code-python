@@ -61,9 +61,7 @@ def main():
         message = chat.choices[0].message
 
         # Add the response message to messages.
-        model_p = message.model_dump()
-        print("+++ Message is", model_p, file=sys.stderr)
-        messages.append(model_p)
+        messages.append(message.model_dump())
 
         # Execute any tools and store results. Terminate the agent loop when there are no more tool calls.
         if tools := extract_tool_calls(message):
