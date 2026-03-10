@@ -201,6 +201,8 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
                         return ReadTool(tool_call.id, name, **kwargs)
                     case "write":
                         return WriteTool(tool_call.id, name, **kwargs)
+                    case "bash":
+                        return BashTool(tool_call.id, name, **kwargs)
                     case _:
                         raise RuntimeError("function tool '{name}' not implemented")
             else:
