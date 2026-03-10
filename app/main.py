@@ -156,7 +156,7 @@ def main():
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
-            tools=[READ_TOOL, WRITE_TOOL],
+            tools=[READ_TOOL, WRITE_TOOL, BASH_TOOL],
         )
 
         if not chat.choices:
