@@ -54,9 +54,6 @@ def main():
         # You can use print statements as follows for debugging, they'll be visible when running tests.
         # print("Logs from your program will appear here!", file=sys.stderr)
 
-        if chat.choices[0].finish_reason == "stop":
-            break
-
         # In this challenge, there is alwyays only one choice.
         message = chat.choices[0].message
 
@@ -67,16 +64,13 @@ def main():
         if tools := extract_tool_calls(message):
             for tool in tools:
                 result = tool()
-                print(
-                    "+++ Tool ",
-                    (tool.id, tool.name),
-                    "result is",
-                    result,
-                    file=sys.stderr,
-                )
                 messages.append(
                     {"role": "tool", "tool_call_id": tool.id, "content": result}
                 )
+
+            # This will be the last response the model wants to send us. Stop.
+            if chat.choices[0].finish_reason == "stop":
+                break
         else:
             break
 
@@ -105,7 +99,6 @@ class ReadTool(Tool):
 
     def __call__(self):
         with open(self.file_path) as f:
-            print("+++ ReadTool reading ", self.file_path, file=sys.stderr)
             return f.read()
 
 
@@ -115,7 +108,6 @@ def extract_tool_calls(message) -> list[Tool] | None:
     if tool_calls := message.tool_calls:
         # tool_call is a openapi.ChatCompletionMessageToolCall model
         def make_tool(tool_call):
-            print("+++ make_tool() ", tool_call, file=sys.stderr)
             if tool_call.type == "function":
                 name = tool_call.function.name
                 match name.lower():
