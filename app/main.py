@@ -5,10 +5,14 @@ import sys
 from collections.abc import Callable
 
 from openai import OpenAI
-# REFACTOR: Use types from openai.types.chat import ChatCompletion, ChatCompletionMessageToolCall
+from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
+
+
+# DEBUG PRINT:
+# print("Logs from your program will appear here!", file=sys.stderr)
 
 
 def main():
@@ -23,8 +27,7 @@ def main():
 
     messages = [{"role": "user", "content": args.p}]
 
-    for i in range(0, 50):  # To stop conversation.
-        print("+++ Sending", messages, "...")
+    while True:
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
@@ -52,17 +55,14 @@ def main():
         if not chat.choices:
             raise RuntimeError("no choices in response")
 
-        # You can use print statements as follows for debugging, they'll be visible when running tests.
-        # print("Logs from your program will appear here!", file=sys.stderr)
-
         # In this challenge, there is alwyays only one choice.
-        message = chat.choices[0].message
+        cc_message: ChatCompletionMessage = chat.choices[0].message
 
         # Add the response message to messages.
-        messages.append(message.model_dump())
+        messages.append(cc_message.model_dump())
 
         # Execute any tools and store results. Terminate the agent loop when there are no more tool calls.
-        if tools := extract_tool_calls(message):
+        if tools := extract_tool_calls(cc_message):
             for tool in tools:
                 result = tool()
                 messages.append(
@@ -77,6 +77,7 @@ def main():
 
     # Print the final message content
     print(messages[-1]["content"])
+    sys.exit(0)
 
 
 class Tool(Callable):
@@ -93,7 +94,6 @@ class ReadTool(Tool):
 
     def __init__(self, id: str, name: str, **kwargs):
         super().__init__(id, name)
-        # TODO: Use pydantic model ?
         if not (file_path := kwargs.get("file_path")):
             raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
         self.file_path = file_path
@@ -105,10 +105,10 @@ class ReadTool(Tool):
 
 # Parse the reponse message and extract any tool calls found or None if none found.
 # NOTE: message is a opai.types.ChatCompletionMessage (pydantic model)
-def extract_tool_calls(message) -> list[Tool] | None:
+def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
     if tool_calls := message.tool_calls:
         # tool_call is a openapi.ChatCompletionMessageToolCall model
-        def make_tool(tool_call):
+        def make_tool(tool_call: ChatCompletionMessageToolCall):
             if tool_call.type == "function":
                 name = tool_call.function.name
                 match name.lower():
