@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import sys
+import subprocess
 from collections.abc import Callable
 
 from openai import OpenAI
@@ -9,6 +10,8 @@ from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCa
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
+
+# Tools -----------------------------------------------------------------------
 
 READ_TOOL = {
     "type": "function",
@@ -50,6 +53,85 @@ WRITE_TOOL = {
     },
 }
 
+BASH_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "Bash",
+        "description": "Execute a shell command",
+        "parameters": {
+            "type": "object",
+            "required": ["command"],
+            "properties": {
+                "command": {"type": "string", "description": "The command to execute"}
+            },
+        },
+    },
+}
+
+
+class Tool(Callable):
+    id: str
+    name: str
+
+    def __init__(self, id: str, name: str):
+        self.id = id
+        self.name = name
+
+
+class ReadTool(Tool):
+    file_path: str
+
+    def __init__(self, id: str, name: str, **kwargs):
+        super().__init__(id, name)
+        if not (file_path := kwargs.get("file_path")):
+            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
+        self.file_path = file_path
+
+    def __call__(self) -> str:
+        with open(self.file_path) as f:
+            return f.read()
+
+
+class WriteTool(Tool):
+    file_path: str
+    content: str
+
+    def __init__(self, id: str, name: str, **kwargs):
+        super().__init__(id, name)
+        if not (file_path := kwargs.get("file_path")):
+            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
+        if not (content := kwargs.get("content")):
+            raise ValueError(f"Expected 'content' argument, got {kwargs}")
+        self.file_path = file_path
+        self.content = content
+
+    def __call__(self) -> str:
+        with open(self.file_path, "w") as f:
+            f.write(self.content)
+            return self.content
+
+
+class BashTool(Tool):
+    command: str
+
+    def __init__(self, id: str, name: str, **kwargs):
+        super().__init__(id, name)
+        if not (command := kwargs.get("command")):
+            raise ValueError(f"Expected 'command' argument, got {kwargs}")
+        self.commad = command.split(" ")
+
+    def __call__(self) -> str:
+        cp = subprocess.run(
+            self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        return (
+            cp.stdout
+            if cp.returncode == 0
+            else f"bash command {self.command} failed: {cp.returncode}"
+        )
+
+
+# main ------------------------------------------------------------------------
 
 # DEBUG PRINT:
 # print("Logs from your program will appear here!", file=sys.stderr)
@@ -100,48 +182,6 @@ def main():
     # Print the final message content
     print(messages[-1]["content"])
     sys.exit(0)
-
-
-class Tool(Callable):
-    id: str
-    name: str
-
-    def __init__(self, id: str, name: str):
-        self.id = id
-        self.name = name
-
-
-class ReadTool(Tool):
-    file_path: str
-
-    def __init__(self, id: str, name: str, **kwargs):
-        super().__init__(id, name)
-        if not (file_path := kwargs.get("file_path")):
-            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
-        self.file_path = file_path
-
-    def __call__(self):
-        with open(self.file_path) as f:
-            return f.read()
-
-
-class WriteTool(Tool):
-    file_path: str
-    content: str
-
-    def __init__(self, id: str, name: str, **kwargs):
-        super().__init__(id, name)
-        if not (file_path := kwargs.get("file_path")):
-            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
-        if not (content := kwargs.get("content")):
-            raise ValueError(f"Expected 'content' argument, got {kwargs}")
-        self.file_path = file_path
-        self.content = content
-
-    def __call__(self):
-        with open(self.file_path, "w") as f:
-            f.write(self.content)
-            return self.content
 
 
 # Parse the reponse message and extract any tool calls found or None if none found.
