@@ -3,7 +3,9 @@ import json
 import os
 import sys
 import subprocess
-from collections.abc import Callable
+import yaml
+from collections.abc import Callable, Iterator, Iterable
+from glob import iglob
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
@@ -148,7 +150,16 @@ def main():
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
-    messages = [{"role": "user", "content": args.p}]
+    if skills := skills_1():
+        messages = [
+            {
+                "role": "system",
+                "content": f"You have access to the following skills:\n\n{skills}",
+            },
+            {"role": "user", "content": args.p},
+        ]
+    else:
+        messages = [{"role": "user", "content": args.p}]
 
     while True:
         chat = client.chat.completions.create(
@@ -185,6 +196,9 @@ def main():
     sys.exit(0)
 
 
+# Create the system prompt,
+
+
 # Parse the reponse message and extract any tool calls found or None if none found.
 def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
     if tool_calls := message.tool_calls:
@@ -209,6 +223,30 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
         return list(map(make_tool, tool_calls))
 
     return None
+
+
+# Loads the front matter of each YAML file given in 'skils'.
+#
+# Returns a string
+#
+# """
+# - <skill name>: <skill description>
+# - ...
+# """
+#
+# Raises exception if skill path is invalid or YAML cannot be parsed.
+def skills_1() -> str:
+    def skill_line(skill: str) -> tuple[str, str]:
+        with open(skill, "r") as f:
+            d = yaml.SafeLoader(f).get_data()
+        return "- {}: {}".format(d["name"], d["description"])
+
+    return "\n".join(skill_line(skill) for skill in find_skills())
+
+
+# Returns an iterator of pairs paths to all SKILL.md files found.
+def find_skills() -> Iterator[str]:
+    return iglob(".claude/skills/*/SKILL.md")
 
 
 if __name__ == "__main__":
