@@ -236,7 +236,7 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
 #
 # Raises exception if skill path is invalid or YAML cannot be parsed.
 def skills_1() -> str:
-    def skill_line(skill: str) -> tuple[str, str]:
+    def skill_line(skill: str) -> str:
         with open(skill, "r") as f:
             d = yaml.SafeLoader(f).get_data()
         return "- {}: {}".format(d["name"], d["description"])
