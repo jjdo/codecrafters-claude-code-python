@@ -170,6 +170,7 @@ def skill_body(name: str, *args) -> str:
                 body = "".join(lines[end + 1 :]).strip()
                 # Replace placeholders if any
                 n_args, body = replace_placeholders(body)
+                debug(f"nargs={n_args} body={body}")
                 # Make sure args contains enough replacement values.
                 if len(args) < n_args:
                     args = args + ("",) * (n_args - len(args))
