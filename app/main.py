@@ -306,4 +306,4 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
 
 
 if __name__ == "__main__":
-    test_skill_body()
+    main()
