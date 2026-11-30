@@ -161,7 +161,7 @@ def skills_fm() -> str:
 
 
 # Return the body of a SKILL.md file, skipping the YAML frontmatter.
-def skill_body(name: str, *args) -> str:
+def skill_body(name: str, args: tuple[str]) -> str:
     if skill := next(find_skills(name), None):
         debug("skill", skill)
         with open(skill, "r") as f:
@@ -177,7 +177,7 @@ def skill_body(name: str, *args) -> str:
                 if len(args) < n_args:
                     args = args + ("",) * (n_args - len(args))
                 debug("args after", args)        
-                return body.format(*args, args=" ".join(args))
+                return body.format(args, args=" ".join(args))
 
     return ""
 
@@ -229,7 +229,7 @@ def main():
     messages.append(
         {
             "role": "user",
-            "content": skill_body(prompt[0], *prompt[1:])
+            "content": skill_body(prompt[0], prompt[1:])
             if isinstance(prompt, tuple)
             else prompt,
         }
