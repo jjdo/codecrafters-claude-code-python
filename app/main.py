@@ -118,7 +118,7 @@ class BashTool(Tool):
     command: str
 
     def __init__(self, id: str, name: str, **kwargs):
-        debug("BashTool", name, kwargs)
+        # debug("BashTool", name, kwargs)
         super().__init__(id, name)
         if not (command := kwargs.get("command")):
             raise ValueError(f"Expected 'command' argument, got {kwargs}")
