@@ -229,7 +229,7 @@ def main():
     messages.append(
         {
             "role": "user",
-            "content": skill_body(prompt[0], prompt[1:])
+            "content": skill_body(prompt[0], *prompt[1:])
             if isinstance(prompt, tuple)
             else prompt,
         }
