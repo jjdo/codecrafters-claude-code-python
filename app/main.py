@@ -173,7 +173,6 @@ def skill_body(name: str, args: Iterable[str]) -> str:
                 # Make sure args contains enough replacement values.
                 if len(args) < n_args:
                     args = tuple(args) + ("",) * (n_args - len(args))
-                print("args", args)
                 return body.format(*args, args=" ".join(args))
 
     return ""
