@@ -151,7 +151,7 @@ def find_skills(pat: str = "*") -> Iterator[str]:
 # """
 #
 # Raises exception if skill path is invalid or YAML cannot be parsed.
-def skills_fm() -> str:
+def skills() -> str:
     def skill_line(skill: str) -> str:
         with open(skill, "r") as f:
             d = yaml.SafeLoader(f).get_data()
@@ -160,10 +160,26 @@ def skills_fm() -> str:
     return "\n".join(skill_line(skill) for skill in find_skills())
 
 
-# Return the body of a SKILL.md file, skipping the YAML frontmatter.
-def skill_body(name: str, args: Iterable[str]) -> str:
-    if skill := next(find_skills(name), None):
-        with open(skill, "r") as f:
+# Loads a skill body as a prompt. If the skill references a script
+# returns a prompt containing the skill body and able to load and execute
+# the script. 
+def skill_prompt(name: str, args: Iterable[str]) -> str:
+    if skill := skill_body(name, args):
+        path, body = skill
+        if "scripts/" in body:
+            return f"Skill: {name} (located at {path})\nPaths in the instructions below are relative to that folder.\n\n{body}"
+
+    return ""
+
+# Returns a pair (path, body) of a SKILL.md file.
+# 
+# - path is the path (realtve to the project root) of the SKILL.md file.
+# - body is the skill body text, skipping the YAML frontmatter.
+# 
+# None if the SKILL.md file is not found.
+def skill_body(name: str, args: Iterable[str]) -> tuple[str, str] | None:
+    if skill_path := next(find_skills(name), None):
+        with open(skill_path, "r") as f:
             lines = f.readlines()
             if lines and lines[0] == "---\n":
                 end = lines.index("---\n", 1)  # closing frontmatter delimiter
@@ -173,9 +189,12 @@ def skill_body(name: str, args: Iterable[str]) -> str:
                 # Make sure args contains enough replacement values.
                 if len(args) < n_args:
                     args = tuple(args) + ("",) * (n_args - len(args))
-                return body.format(*args, args=" ".join(args))
+                return (
+                    os.path.dirname(skill_path),
+                    body.format(*args, args=" ".join(args))
+                )
 
-    return ""
+    return None
 
 
 PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)")
@@ -216,7 +235,7 @@ def main():
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
     messages = []
-    if skills := skills_fm():
+    if skills := skills():
         messages.append(
             {
                 "role": "system",
@@ -229,7 +248,7 @@ def main():
             messages.append(
                 {
                     "role": "user",
-                    "content": skill_body(skill, prompt["args"]),
+                    "content": skill_prompt(skill, prompt["args"]),
                 }
             )
     else:
@@ -326,5 +345,15 @@ def debug(*args):
     print("===", *args, file=sys.stderr)
 
 
+def test_script_prompt():
+    p = parse_prompt("/apple")
+    assert p == {
+        "skills": ["apple"],
+        "args": []
+    }
+    sp = skill_prompt("apple", [])
+    print(sp)
+
 if __name__ == "__main__":
     main()
+    # test_script_prompt()
