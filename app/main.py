@@ -151,7 +151,7 @@ def find_skills(pat: str = "*") -> Iterator[str]:
 # """
 #
 # Raises exception if skill path is invalid or YAML cannot be parsed.
-def skills() -> str:
+def skills_frontmatter() -> str:
     def skill_line(skill: str) -> str:
         with open(skill, "r") as f:
             d = yaml.SafeLoader(f).get_data()
@@ -235,7 +235,7 @@ def main():
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
     messages = []
-    if skills := skills():
+    if skills := skills_frontmatter():
         messages.append(
             {
                 "role": "system",
