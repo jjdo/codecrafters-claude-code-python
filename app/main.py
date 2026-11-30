@@ -161,7 +161,7 @@ def skills_fm() -> str:
 
 
 # Return the body of a SKILL.md file, skipping the YAML frontmatter.
-def skill_body(name: str, *args) -> str:
+def skill_body(name: str, args: Iterable[str]) -> str:
     if skill := next(find_skills(name), None):
         with open(skill, "r") as f:
             lines = f.readlines()
@@ -172,7 +172,8 @@ def skill_body(name: str, *args) -> str:
                 n_args, body = replace_placeholders(body)
                 # Make sure args contains enough replacement values.
                 if len(args) < n_args:
-                    args = args + ("",) * (n_args - len(args))
+                    args = tuple(args) + ("",) * (n_args - len(args))
+                print("args", args)
                 return body.format(*args, args=" ".join(args))
 
     return ""
@@ -203,10 +204,6 @@ def replace_placeholders(s: str) -> tuple[int, str]:
 # main ------------------------------------------------------------------------
 
 
-def debug(*args):
-    print("===", *args, file=sys.stderr)
-
-
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("-p", required=True)
@@ -233,7 +230,7 @@ def main():
             messages.append(
                 {
                     "role": "user",
-                    "content": skill_body(skill, *prompt["args"]),
+                    "content": skill_body(skill, prompt["args"]),
                 }
             )
     else:
@@ -326,6 +323,9 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
 
     return None
 
+def debug(*args):
+    print("===", *args, file=sys.stderr)
+
 
 def test_parse_prompt():
     r = parse_prompt("Text prompt, no skills")
@@ -359,11 +359,15 @@ def test_skill_body():
     assert r == {"skills": ["apple", "grape"], "args": ["4127"]}
 
     for s in r["skills"]:
-        sb = skill_body(s, *r["args"])
+        sb = skill_body(s, r["args"])
         print(sb)
+
+    # Missing arg
+    sb = skill_body(s, [])
+    print(sb)
 
 
 if __name__ == "__main__":
-    # main()
-    test_parse_prompt()
-    test_skill_body()
+    main()
+    # test_parse_prompt()
+    # test_skill_body()
