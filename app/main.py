@@ -169,7 +169,7 @@ def skill_prompt(name: str, args: Iterable[str]) -> str:
         if "scripts/" in body:
             return f"Skill: {name} (located at {path})\nPaths in the instructions below are relative to that folder.\n\n{body}"
 
-    return ""
+    return skill or ""
 
 # Returns a pair (path, body) of a SKILL.md file.
 # 
@@ -228,6 +228,7 @@ def main():
     args = p.parse_args()
 
     prompt = parse_prompt(args.p)
+    debug("propmpt", prompt)
 
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
