@@ -125,7 +125,11 @@ class BashTool(Tool):
 
     def __call__(self) -> str:
         cp = subprocess.run(
-            self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, shell=True
+            self.command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            shell=True,
         )
         return (
             cp.stdout
@@ -162,21 +166,24 @@ def skills_frontmatter() -> str:
 
 # Loads a skill body as a prompt. If the skill references a script
 # returns a prompt containing the skill body and able to load and execute
-# the script. 
+# the script.
 def skill_prompt(name: str, args: Iterable[str]) -> str:
     if skill := skill_body(name, args):
         path, body = skill
-        if "scripts/" in body:
-            return f"Skill: {name} (located at {path})\nPaths in the instructions below are relative to that folder.\n\n{body}"
-        return body
-        
+        return (
+            f"Skill: {name} (located at {path})\nPaths in the instructions below are relative to that folder.\n\n{body}"
+            if "scripts/" in body
+            else body
+        )
+
     return ""
 
+
 # Returns a pair (path, body) of a SKILL.md file.
-# 
+#
 # - path is the path (realtve to the project root) of the SKILL.md file.
 # - body is the skill body text, skipping the YAML frontmatter.
-# 
+#
 # None if the SKILL.md file is not found.
 def skill_body(name: str, args: Iterable[str]) -> tuple[str, str] | None:
     if skill_path := next(find_skills(name), None):
@@ -192,7 +199,7 @@ def skill_body(name: str, args: Iterable[str]) -> tuple[str, str] | None:
                     args = tuple(args) + ("",) * (n_args - len(args))
                 return (
                     os.path.dirname(skill_path),
-                    body.format(*args, args=" ".join(args))
+                    body.format(*args, args=" ".join(args)),
                 )
 
     return None
@@ -229,7 +236,6 @@ def main():
     args = p.parse_args()
 
     prompt = parse_prompt(args.p)
-    debug("propmpt", prompt)
 
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
@@ -343,24 +349,25 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
 
     return None
 
+
 def debug(*args):
     print("===", *args, file=sys.stderr)
 
 
 def test_script_prompt():
     p = parse_prompt("/apple")
-    assert p == {
-        "skills": ["apple"],
-        "args": []
-    }
+    assert p == {"skills": ["apple"], "args": []}
     sp = skill_prompt("apple", [])
     print(sp)
 
 
 def test_bashtool():
-    tool = BashTool("bash-id", "bash", command="cd .claude/skills/apple && bash scripts/checksum.sh")
+    tool = BashTool(
+        "bash-id", "bash", command="cd .claude/skills/apple && bash scripts/checksum.sh"
+    )
     o = tool()
     debug(o)
+
 
 if __name__ == "__main__":
     main()
