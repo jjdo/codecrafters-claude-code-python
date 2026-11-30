@@ -167,7 +167,9 @@ def skill_prompt(name: str, args: Iterable[str]) -> str:
     if skill := skill_body(name, args):
         path, body = skill
         if "scripts/" in body:
-            return f"Skill: {name} (located at {path})\nPaths in the instructions below are relative to that folder.\n\n{body}"
+            body = f"Skill: {name} (located at {path})\nPaths in the instructions below are relative to that folder.\n\n{body}"
+            debug("body", body)
+            return body
 
     return ""
 
