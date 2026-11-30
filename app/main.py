@@ -118,16 +118,15 @@ class BashTool(Tool):
     command: str
 
     def __init__(self, id: str, name: str, **kwargs):
-        # debug("BashTool", name, kwargs)
         super().__init__(id, name)
         if not (command := kwargs.get("command")):
             raise ValueError(f"Expected 'command' argument, got {kwargs}")
-        self.command = command.split(" ")
+        self.command = command
 
     def __call__(self) -> str:
         debug("bash tool command", self.command)
         cp = subprocess.run(
-            self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            self.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, shell=True
         )
         return (
             cp.stdout
@@ -358,6 +357,12 @@ def test_script_prompt():
     sp = skill_prompt("apple", [])
     print(sp)
 
+
+def test_bashtool():
+    tool = BashTool("bash-id", "bash", command="cd .claude/skills/apple && bash scripts/checksum.sh")
+    o = tool()
+    debug(o)
+
 if __name__ == "__main__":
     main()
-    # test_script_prompt()
+    # test_bashtool()
