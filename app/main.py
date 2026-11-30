@@ -168,8 +168,9 @@ def skill_prompt(name: str, args: Iterable[str]) -> str:
         path, body = skill
         if "scripts/" in body:
             return f"Skill: {name} (located at {path})\nPaths in the instructions below are relative to that folder.\n\n{body}"
-
-    return skill or ""
+        return body
+        
+    return ""
 
 # Returns a pair (path, body) of a SKILL.md file.
 # 
