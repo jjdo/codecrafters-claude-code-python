@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import subprocess
 import yaml
@@ -136,6 +137,10 @@ class BashTool(Tool):
 # Skills ----------------------------------------------------------------------
 
 
+def find_skills(pat: str = "*") -> Iterator[str]:
+    return iglob(f".claude/skills/{pat}/SKILL.md")
+
+
 # Loads the front matter of each YAML file given in 'skils'.
 #
 # Returns a string
@@ -156,19 +161,43 @@ def skills_fm() -> str:
 
 
 # Return the body of a SKILL.md file, skipping the YAML frontmatter.
-def skill_body(name: str) -> str:
+def skill_body(name: str, *args) -> str:
     if skill := next(find_skills(name), None):
         with open(skill, "r") as f:
             lines = f.readlines()
             if lines and lines[0] == "---\n":
                 end = lines.index("---\n", 1)  # closing frontmatter delimiter
-                return "".join(lines[end + 1 :]).strip()
+                body = "".join(lines[end + 1 :]).strip()
+                # Replace placeholders if any
+                n_args, body = replace_placeholders(body)
+                # Make sure args contains enough replacement values.
+                if len(args) < n_args:
+                    args = args + ("",) * (n_args - len(args))
+                return body.format(*args, args=" ".join(args))
 
     return ""
 
 
-def find_skills(pat: str = "*") -> Iterator[str]:
-    return iglob(f".claude/skills/{pat}/SKILL.md")
+PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS|\$(\d+)")
+
+
+def replace_placeholders(s: str) -> tuple[int, str]:
+    pos_args = set()
+
+    def repl(m: re.Match) -> str:
+        nonlocal pos_args
+        if m.group(1) is not None:  # $ARGUMENTS[N]
+            n = m.group(1)
+            pos_args.add(n)
+            return f"{{{n}}}"
+        if m.group(2) is not None:  # $N
+            n = m.group(2)
+            pos_args.add(n)
+            return f"{{{n}}}"
+        return "{args}"  # $ARGUMENTS
+
+    sr = PLACEHOLDER_RE.sub(repl, s)
+    return (len(pos_args), sr)
 
 
 # main ------------------------------------------------------------------------
@@ -179,13 +208,10 @@ def debug(*args):
 
 
 def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("-p", required=True)
-    args = p.parse_args()
-
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
+    prompt = parse_prompt()
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
     messages = []
@@ -196,11 +222,12 @@ def main():
                 "content": f"You have access to the following skills:\n\n{skills}",
             }
         )
-    prompt = args.p.strip()
     messages.append(
         {
             "role": "user",
-            "content": skill_body(prompt[1:]) if prompt.startswith("/") else prompt,
+            "content": skill_body(prompt[0], prompt[1:])
+            if isinstance(prompt, tuple)
+            else prompt,
         }
     )
 
@@ -239,6 +266,19 @@ def main():
     sys.exit(0)
 
 
+def parse_prompt() -> tuple[str, ...] | str:
+    p = argparse.ArgumentParser()
+    p.add_argument("-p", required=True)
+    args = p.parse_args()
+
+    prompt = args.p.strip()
+    if prompt.startswith("/"):
+        parts = prompt.split()  # tuple (skill-name, arg, arg, ...)
+        return (parts[0][1], *parts[1:])
+    else:
+        return prompt
+
+
 # Parse the reponse message and extract any tool calls found or None if none found.
 def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
     if tool_calls := message.tool_calls:
@@ -266,4 +306,4 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
 
 
 if __name__ == "__main__":
-    main()
+    test_skill_body()
