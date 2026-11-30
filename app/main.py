@@ -175,6 +175,7 @@ def skill_body(name: str, *args) -> str:
                 # Make sure args contains enough replacement values.
                 if len(args) < n_args:
                     args = args + ("",) * (n_args - len(args))
+                debug("args", args)        
                 return body.format(*args, args=" ".join(args))
 
     return ""
