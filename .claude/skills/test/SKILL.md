@@ -1,5 +1,8 @@
 ---
-name: test
-description: test skill
+name: quartz
+description: Runs the search test suite and reports failures.
 ---
-You are a test skill doing nothing.
+
+Respond with exactly one word: nectarine
+
+Do not add any other text, punctuation, or formatting.

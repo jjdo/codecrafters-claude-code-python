@@ -155,18 +155,18 @@ def skills_fm() -> str:
     return "\n".join(skill_line(skill) for skill in find_skills())
 
 
+# Return the body of a SKILL.md file, skipping the YAML frontmatter.
 def skill_body(name: str) -> str:
     if skill := next(find_skills(name), None):
         with open(skill, "r") as f:
-            loader = yaml.SafeLoader(f)
-            # skip frontmatter
-            loader.get_data()
-            return loader.get_data() or ""
+            lines = f.readlines()
+            if lines and lines[0] == "---\n":
+                end = lines.index("---\n", 1)  # closing frontmatter delimiter
+                return "".join(lines[end + 1 :]).strip()
 
     return ""
 
 
-# Returns an iterator of pairs paths to all SKILL.md files found.
 def find_skills(pat: str = "*") -> Iterator[str]:
     return iglob(f".claude/skills/{pat}/SKILL.md")
 
