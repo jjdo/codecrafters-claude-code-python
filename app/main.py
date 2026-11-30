@@ -133,6 +133,44 @@ class BashTool(Tool):
         )
 
 
+# Skills ----------------------------------------------------------------------
+
+
+# Loads the front matter of each YAML file given in 'skils'.
+#
+# Returns a string
+#
+# """
+# - <skill name>: <skill description>
+# - ...
+# """
+#
+# Raises exception if skill path is invalid or YAML cannot be parsed.
+def skills_fm() -> str:
+    def skill_line(skill: str) -> str:
+        with open(skill, "r") as f:
+            d = yaml.SafeLoader(f).get_data()
+        return "- {}: {}".format(d["name"], d["description"])
+
+    return "\n".join(skill_line(skill) for skill in find_skills())
+
+
+def skill_body(name: str) -> str:
+    if skill := next(find_skills(name), None):
+        with open(skill, "r") as f:
+            loader = yaml.SafeLoader(f)
+            # skip frontmatter
+            loader.get_data()
+            return loader.get_data() or ""
+
+    return ""
+
+
+# Returns an iterator of pairs paths to all SKILL.md files found.
+def find_skills(pat: str = "*") -> Iterator[str]:
+    return iglob(f".claude/skills/{pat}/SKILL.md")
+
+
 # main ------------------------------------------------------------------------
 
 
@@ -150,16 +188,21 @@ def main():
 
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
-    if skills := skills_1():
-        messages = [
+    messages = []
+    if skills := skills_fm():
+        messages.append(
             {
                 "role": "system",
                 "content": f"You have access to the following skills:\n\n{skills}",
-            },
-            {"role": "user", "content": args.p},
-        ]
-    else:
-        messages = [{"role": "user", "content": args.p}]
+            }
+        )
+    prompt = args.p.strip()
+    messages.append(
+        {
+            "role": "user",
+            "content": skill_body(prompt[1:]) if prompt.startswith("/") else prompt,
+        }
+    )
 
     while True:
         chat = client.chat.completions.create(
@@ -196,9 +239,6 @@ def main():
     sys.exit(0)
 
 
-# Create the system prompt,
-
-
 # Parse the reponse message and extract any tool calls found or None if none found.
 def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
     if tool_calls := message.tool_calls:
@@ -223,30 +263,6 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
         return list(map(make_tool, tool_calls))
 
     return None
-
-
-# Loads the front matter of each YAML file given in 'skils'.
-#
-# Returns a string
-#
-# """
-# - <skill name>: <skill description>
-# - ...
-# """
-#
-# Raises exception if skill path is invalid or YAML cannot be parsed.
-def skills_1() -> str:
-    def skill_line(skill: str) -> str:
-        with open(skill, "r") as f:
-            d = yaml.SafeLoader(f).get_data()
-        return "- {}: {}".format(d["name"], d["description"])
-
-    return "\n".join(skill_line(skill) for skill in find_skills())
-
-
-# Returns an iterator of pairs paths to all SKILL.md files found.
-def find_skills() -> Iterator[str]:
-    return iglob(".claude/skills/*/SKILL.md")
 
 
 if __name__ == "__main__":
