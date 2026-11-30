@@ -208,10 +208,15 @@ def debug(*args):
 
 
 def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("-p", required=True)
+    args = p.parse_args()
+
+    prompt = parse_prompt(args.p)
+
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
-    prompt = parse_prompt()
     client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
 
     messages = []
@@ -222,14 +227,22 @@ def main():
                 "content": f"You have access to the following skills:\n\n{skills}",
             }
         )
-    messages.append(
-        {
-            "role": "user",
-            "content": skill_body(prompt[0], *prompt[1:])
-            if isinstance(prompt, tuple)
-            else prompt,
-        }
-    )
+
+    if isinstance(prompt, dict):
+        for skill in prompt["skills"]:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": skill_body(skill, *prompt["args"]),
+                }
+            )
+    else:
+        messages.append(
+            {
+                "role": "user",
+                "content": prompt,
+            }
+        )
 
     while True:
         chat = client.chat.completions.create(
@@ -266,17 +279,26 @@ def main():
     sys.exit(0)
 
 
-def parse_prompt() -> tuple[str, ...] | str:
-    p = argparse.ArgumentParser()
-    p.add_argument("-p", required=True)
-    args = p.parse_args()
+def parse_prompt(prompt: str) -> dict | str:
+    skills = []
+    p_args = -1
+    parts = prompt.strip().split()
+    for i, token in enumerate(parts):
+        if token.startswith("/"):
+            skill = token[1:]
+            if next(find_skills(skill), None):
+                skills.append(skill)
+                continue
+        # 1st token tat is not a skill ends the run. Current and following tokens are
+        # arguments for all collected skills.
+        p_args = i
+        break
 
-    prompt = args.p.strip()
-    if prompt.startswith("/"):
-        parts = prompt.split()  # tuple (skill-name, arg, arg, ...)
-        return (parts[0][1:], *parts[1:])
-    else:
-        return prompt
+    if skills:
+        return {"skills": skills, "args": parts[p_args:] if p_args >= 0 else []}
+
+    # If no skills were found, return the prompt unchanged
+    return prompt
 
 
 # Parse the reponse message and extract any tool calls found or None if none found.
@@ -305,5 +327,43 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
     return None
 
 
+def test_parse_prompt():
+    r = parse_prompt("Text prompt, no skills")
+    assert isinstance(r, str)
+    assert r == "Text prompt, no skills"
+
+    r = parse_prompt("/apple /grape 4127")
+    assert isinstance(r, dict)
+    assert r == {"skills": ["apple", "grape"], "args": ["4127"]}
+
+    r = parse_prompt("/apple 4127 /grape")
+    assert isinstance(r, dict)
+    assert r == {"skills": ["apple"], "args": ["4127", "/grape"]}
+
+    r = parse_prompt("/apple /pear 4127")
+    assert isinstance(r, dict)
+    assert r == {"skills": ["apple"], "args": ["/pear", "4127"]}
+
+    r = parse_prompt("/apple")
+    assert isinstance(r, dict)
+    assert r == {"skills": ["apple"], "args": []}
+
+    r = parse_prompt("/apple 4127")
+    assert isinstance(r, dict)
+    assert r == {"skills": ["apple"], "args": ["4127"]}
+
+
+def test_skill_body():
+    r = parse_prompt("/apple /grape 4127")
+    assert isinstance(r, dict)
+    assert r == {"skills": ["apple", "grape"], "args": ["4127"]}
+
+    for s in r["skills"]:
+        sb = skill_body(s, *r["args"])
+        print(sb)
+
+
 if __name__ == "__main__":
-    main()
+    # main()
+    test_parse_prompt()
+    test_skill_body()
