@@ -279,7 +279,9 @@ def parse_prompt() -> tuple[str, ...] | str:
     if prompt.startswith("/"):
         parts = prompt.split()  # tuple (skill-name, arg, arg, ...)
         debug("prompt", parts)
-        return (parts[0][1], *parts[1:])
+        t = (parts[0][1], *parts[1:])
+        debug("t", t)
+        return t
     else:
         return prompt
 
