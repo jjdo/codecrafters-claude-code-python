@@ -173,9 +173,10 @@ def skill_body(name: str, *args) -> str:
                 n_args, body = replace_placeholders(body)
                 debug(f"nargs={n_args} body={body}")
                 # Make sure args contains enough replacement values.
+                debug("args before", args)        
                 if len(args) < n_args:
                     args = args + ("",) * (n_args - len(args))
-                debug("args", args)        
+                debug("args after", args)        
                 return body.format(*args, args=" ".join(args))
 
     return ""
