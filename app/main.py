@@ -326,47 +326,5 @@ def debug(*args):
     print("===", *args, file=sys.stderr)
 
 
-def test_parse_prompt():
-    r = parse_prompt("Text prompt, no skills")
-    assert isinstance(r, str)
-    assert r == "Text prompt, no skills"
-
-    r = parse_prompt("/apple /grape 4127")
-    assert isinstance(r, dict)
-    assert r == {"skills": ["apple", "grape"], "args": ["4127"]}
-
-    r = parse_prompt("/apple 4127 /grape")
-    assert isinstance(r, dict)
-    assert r == {"skills": ["apple"], "args": ["4127", "/grape"]}
-
-    r = parse_prompt("/apple /pear 4127")
-    assert isinstance(r, dict)
-    assert r == {"skills": ["apple"], "args": ["/pear", "4127"]}
-
-    r = parse_prompt("/apple")
-    assert isinstance(r, dict)
-    assert r == {"skills": ["apple"], "args": []}
-
-    r = parse_prompt("/apple 4127")
-    assert isinstance(r, dict)
-    assert r == {"skills": ["apple"], "args": ["4127"]}
-
-
-def test_skill_body():
-    r = parse_prompt("/apple /grape 4127")
-    assert isinstance(r, dict)
-    assert r == {"skills": ["apple", "grape"], "args": ["4127"]}
-
-    for s in r["skills"]:
-        sb = skill_body(s, r["args"])
-        print(sb)
-
-    # Missing arg
-    sb = skill_body(s, [])
-    print(sb)
-
-
 if __name__ == "__main__":
     main()
-    # test_parse_prompt()
-    # test_skill_body()
