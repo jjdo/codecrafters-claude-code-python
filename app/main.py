@@ -163,6 +163,7 @@ def skills_fm() -> str:
 # Return the body of a SKILL.md file, skipping the YAML frontmatter.
 def skill_body(name: str, *args) -> str:
     if skill := next(find_skills(name), None):
+        debug("skill", skill)
         with open(skill, "r") as f:
             lines = f.readlines()
             if lines and lines[0] == "---\n":
@@ -277,6 +278,7 @@ def parse_prompt() -> tuple[str, ...] | str:
     prompt = args.p.strip()
     if prompt.startswith("/"):
         parts = prompt.split()  # tuple (skill-name, arg, arg, ...)
+        debug("prompt", parts)
         return (parts[0][1], *parts[1:])
     else:
         return prompt
