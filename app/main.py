@@ -2,12 +2,12 @@ import argparse
 import json
 import os
 import re
-import sys
 import subprocess
-import yaml
-from collections.abc import Callable, Iterator, Iterable
+import sys
+from collections.abc import Callable, Iterable, Iterator
 from glob import iglob
 
+import yaml
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
 
@@ -71,23 +71,48 @@ BASH_TOOL = {
     },
 }
 
+SKILL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "Skill",
+        "description": "Load a skill's instructions into the conversation",
+        "parameters": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "The name of the skill to use",
+                },
+                "args": {
+                    "type": "string",
+                    "description": "Optional arguments for the skill",
+                },
+            },
+        },
+    },
+}
+
 
 class Tool(Callable):
     id: str
     name: str
 
-    def __init__(self, id: str, name: str):
-        self.id = id
-        self.name = name
+    def __init__(self, tool_id: str, tool_name: str):
+        self.id = tool_id
+        self.name = tool_name
+
+    def raise_error(self, msg: str):
+        raise ValueError(f"Tool {self.name} : " + msg)
 
 
 class ReadTool(Tool):
     file_path: str
 
-    def __init__(self, id: str, name: str, **kwargs):
-        super().__init__(id, name)
+    def __init__(self, tool_id: str, tool_name: str, **kwargs):
+        super().__init__(tool_id, tool_name)
         if not (file_path := kwargs.get("file_path")):
-            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
+            self.raise_error(f"expected 'file_path' argument, got {kwargs}")
         self.file_path = file_path
 
     def __call__(self) -> str:
@@ -99,12 +124,12 @@ class WriteTool(Tool):
     file_path: str
     content: str
 
-    def __init__(self, id: str, name: str, **kwargs):
-        super().__init__(id, name)
+    def __init__(self, tool_id: str, tool_name: str, **kwargs):
+        super().__init__(tool_id, tool_name)
         if not (file_path := kwargs.get("file_path")):
-            raise ValueError(f"Expected 'file_path' argument, got {kwargs}")
+            self.raise_error(f"expected 'file_path' argument, got {kwargs}")
         if not (content := kwargs.get("content")):
-            raise ValueError(f"Expected 'content' argument, got {kwargs}")
+            self.raise_error(f"expected 'content' argument, got {kwargs}")
         self.file_path = file_path
         self.content = content
 
@@ -117,10 +142,10 @@ class WriteTool(Tool):
 class BashTool(Tool):
     command: str
 
-    def __init__(self, id: str, name: str, **kwargs):
-        super().__init__(id, name)
+    def __init__(self, tool_id: str, tool_name: str, **kwargs):
+        super().__init__(tool_id, tool_name)
         if not (command := kwargs.get("command")):
-            raise ValueError(f"Expected 'command' argument, got {kwargs}")
+            self.raise_error(f"expected 'command' argument, got {kwargs}")
         self.command = command
 
     def __call__(self) -> str:
@@ -130,12 +155,28 @@ class BashTool(Tool):
             stderr=subprocess.STDOUT,
             text=True,
             shell=True,
+            check=False,
         )
         return (
             cp.stdout
             if cp.returncode == 0
             else f"bash command {self.command} failed: {cp.returncode}"
         )
+
+
+class SkillTool(Tool):
+    skill_name: str
+    skill_args: list[str]
+
+    def __init__(self, tool_id: str, tool_name: str, **kwargs):
+        super().__init__(tool_id, tool_name)
+        if not (name := kwargs.get("name")):
+            self.raise_error(f"expected 'name' argument, got {kwargs}")
+        self.skill_name = name
+        self.skill_args = (kwargs.get("args") or "").split()
+
+    def __call__(self) -> str:
+        skill_prompt(self.skill_name, self.skill_args)
 
 
 # Skills ----------------------------------------------------------------------
@@ -229,6 +270,13 @@ def replace_placeholders(s: str) -> tuple[int, str]:
 
 # main ------------------------------------------------------------------------
 
+SYSTEM_PROMPT = """You have access to the following skills:
+
+{skills}
+
+If a skill matches the user's request, call the Skill tool with its name
+and follow the instructions it returns."""
+
 
 def main():
     p = argparse.ArgumentParser()
@@ -247,7 +295,7 @@ def main():
         messages.append(
             {
                 "role": "system",
-                "content": f"You have access to the following skills:\n\n{skills}",
+                "content": SYSTEM_PROMPT.format(skills=skills),
             }
         )
 
@@ -271,7 +319,7 @@ def main():
         chat = client.chat.completions.create(
             model="anthropic/claude-haiku-4.5",
             messages=messages,
-            tools=[READ_TOOL, WRITE_TOOL, BASH_TOOL],
+            tools=[READ_TOOL, WRITE_TOOL, BASH_TOOL, SKILL_TOOL],
         )
 
         if not chat.choices:
@@ -330,18 +378,22 @@ def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
 
         def make_tool(tool_call: ChatCompletionMessageToolCall):
             if tool_call.type == "function":
-                name = tool_call.function.name
-                kwargs = json.loads(tool_call.function.arguments)
+                tool_name = tool_call.function.name
+                tool_kwargs = json.loads(tool_call.function.arguments)
 
-                match name.lower():
+                match tool_name.lower():
                     case "read":
-                        return ReadTool(tool_call.id, name, **kwargs)
+                        return ReadTool(tool_call.id, tool_name, **tool_kwargs)
                     case "write":
-                        return WriteTool(tool_call.id, name, **kwargs)
+                        return WriteTool(tool_call.id, tool_name, **tool_kwargs)
                     case "bash":
-                        return BashTool(tool_call.id, name, **kwargs)
+                        return BashTool(tool_call.id, tool_name, **tool_kwargs)
+                    case "skill":
+                        return SkillTool(tool_call.id, tool_name, **tool_kwargs)
                     case _:
-                        raise RuntimeError("function tool '{name}' not implemented")
+                        raise RuntimeError(
+                            "function tool '{tool_name}' not implemented"
+                        )
             else:
                 raise RuntimeError("custom tools not supported")
 
