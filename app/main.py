@@ -176,7 +176,7 @@ class SkillTool(Tool):
         self.skill_args = (kwargs.get("args") or "").split()
 
     def __call__(self) -> str:
-        skill_prompt(self.skill_name, self.skill_args)
+        return skill_prompt(self.skill_name, self.skill_args)
 
 
 # Skills ----------------------------------------------------------------------
