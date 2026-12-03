@@ -5,24 +5,31 @@ from collections.abc import Callable
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
 
+from app.lsp_client import LSPClient
 from app.skills import load_skill
 
 # Agent -----------------------------------------------------------------------
 
 
 class Agent:
-    client: OpenAI
+    openai: OpenAI
+    lsp: LSPClient
 
-    def __init__(self, client: OpenAI):
-        self.client = client
+    def __init__(self, openai: OpenAI):
+        self.openai = openai
+        self.lsp = LSPClient.from_environment()
 
     def loop(self, messages: list[dict]) -> str:
         messages = messages[:]
+        tools = [READ_TOOL, WRITE_TOOL, BASH_TOOL, SKILL_TOOL]
+        if self.lsp:
+            tools.append(LSP_TOOL)
+
         while True:
-            chat = self.client.chat.completions.create(
+            chat = self.openai.chat.completions.create(
                 model="anthropic/claude-haiku-4.5",
                 messages=messages,
-                tools=[READ_TOOL, WRITE_TOOL, BASH_TOOL, SKILL_TOOL],
+                tools=tools,
             )
 
             if not chat.choices:
@@ -71,6 +78,8 @@ class Agent:
                             return SkillTool(
                                 self, tool_call.id, tool_name, **tool_kwargs
                             )
+                        case "lsp":
+                            return LspTool(self, tool_call.id, tool_name, **tool_kwargs)
                         case _:
                             raise RuntimeError(
                                 "function tool '{tool_name}' not implemented"
@@ -162,6 +171,37 @@ SKILL_TOOL = {
     },
 }
 
+LSP_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "LSP",
+        "description": "Returns the file, line, and character where a symbol is defined.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "operation": {"type": "string", "enum": ["goToDefinition"]},
+                "filePath": {
+                    "type": "string",
+                    "description": "Absolute path, or a path relative to the agent's current working directory.",
+                },
+                "line": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1-based line number of the symbol.",
+                },
+                "character": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "1-based character offset in UTF-16 code units (same as character count for ASCII).",
+                },
+            },
+            "required": ["operation", "filePath", "line", "character"],
+        },
+    },
+}
+
+# TODO: Use pydantic for loading tool kwargs
+
 
 class Tool(Callable):
     id: str
@@ -240,9 +280,9 @@ class SkillTool(Tool):
 
     def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
+        self.agent = agent
         if not (name := kwargs.get("name")):
             self.raise_error(f"expected 'name' argument, got {kwargs}")
-        self.agent = agent
         self.skill_name = name
         self.skill_args = (kwargs.get("args") or "").split()
 
@@ -260,3 +300,30 @@ class SkillTool(Tool):
             else:
                 return skill.as_prompt()
         return ""
+
+
+class LspTool(Tool):
+    agent: Agent
+    operation: str
+    file_path: str
+    line: int
+    character: int
+
+    def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
+        super().__init__(tool_id, tool_name)
+        self.agent = agent
+        if not (operation := kwargs.get("operation")):
+            self.raise_error(f"expected 'operation' argument, got {kwargs}")
+        self.operation = operation
+        if not (file_path := kwargs.get("filePath")):
+            self.raise_error(f"expected 'filePath' argument, got {kwargs}")
+        self.file_path = file_path
+        if not (line := kwargs.get("line")):
+            self.raise_error(f"expected 'line' argument, got {kwargs}")
+        self.line = line
+        if not (character := kwargs.get("character")):
+            self.raise_error(f"expected 'character' argument, got {kwargs}")
+        self.character = character
+
+    def __call__(self) -> str:
+        return "LSP is not implemented yet"
