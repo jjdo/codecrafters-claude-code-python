@@ -2,9 +2,86 @@ import json
 import subprocess
 from collections.abc import Callable
 
+from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
 
-from app.skills import skill_prompt
+from app.skills import load_skill
+
+# Agent -----------------------------------------------------------------------
+
+
+class Agent:
+    client: OpenAI
+
+    def __init__(self, client: OpenAI):
+        self.client = client
+
+    def loop(self, messages: list[dict]) -> str:
+        messages = messages[:]
+        while True:
+            chat = self.client.chat.completions.create(
+                model="anthropic/claude-haiku-4.5",
+                messages=messages,
+                tools=[READ_TOOL, WRITE_TOOL, BASH_TOOL, SKILL_TOOL],
+            )
+
+            if not chat.choices:
+                raise RuntimeError("no choices in response")
+
+            # In this challenge, there is alwyays only one choice.
+            cc_message: ChatCompletionMessage = chat.choices[0].message
+
+            # Add the response message to messages.
+            messages.append(cc_message.model_dump())
+
+            # Extract and execute tools. Terminate the agent loop when there are no more tool calls.
+            if not (tools := self.extract_tool_calls(cc_message)):
+                break
+
+            for tool in tools:
+                result = tool()
+                messages.append(
+                    {"role": "tool", "tool_call_id": tool.id, "content": result}
+                )
+
+            # This will be the last response the model wants to send us. Stop.
+            if chat.choices[0].finish_reason == "stop":
+                break
+
+        # Return the final message content
+        return messages[-1]["content"]
+
+    # Parse the reponse message and extract any tool calls found or None if none found.
+    def extract_tool_calls(self, message: ChatCompletionMessage) -> list[Tool] | None:
+        if tool_calls := message.tool_calls:
+
+            def make_tool(tool_call: ChatCompletionMessageToolCall):
+                if tool_call.type == "function":
+                    tool_name = tool_call.function.name
+                    tool_kwargs = json.loads(tool_call.function.arguments)
+
+                    match tool_name.lower():
+                        case "read":
+                            return ReadTool(tool_call.id, tool_name, **tool_kwargs)
+                        case "write":
+                            return WriteTool(tool_call.id, tool_name, **tool_kwargs)
+                        case "bash":
+                            return BashTool(tool_call.id, tool_name, **tool_kwargs)
+                        case "skill":
+                            return SkillTool(
+                                self, tool_call.id, tool_name, **tool_kwargs
+                            )
+                        case _:
+                            raise RuntimeError(
+                                "function tool '{tool_name}' not implemented"
+                            )
+                else:
+                    raise RuntimeError("custom tools not supported")
+
+            return list(map(make_tool, tool_calls))
+
+        return None
+
 
 # Tools -----------------------------------------------------------------------
 
@@ -157,45 +234,29 @@ class BashTool(Tool):
 
 
 class SkillTool(Tool):
+    agent: Agent
     skill_name: str
     skill_args: list[str]
 
-    def __init__(self, tool_id: str, tool_name: str, **kwargs):
+    def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
         if not (name := kwargs.get("name")):
             self.raise_error(f"expected 'name' argument, got {kwargs}")
+        self.agent = agent
         self.skill_name = name
         self.skill_args = (kwargs.get("args") or "").split()
 
     def __call__(self) -> str:
-        return skill_prompt(self.skill_name, self.skill_args)
-
-
-# Parse the reponse message and extract any tool calls found or None if none found.
-def extract_tool_calls(message: ChatCompletionMessage) -> list[Tool] | None:
-    if tool_calls := message.tool_calls:
-
-        def make_tool(tool_call: ChatCompletionMessageToolCall):
-            if tool_call.type == "function":
-                tool_name = tool_call.function.name
-                tool_kwargs = json.loads(tool_call.function.arguments)
-
-                match tool_name.lower():
-                    case "read":
-                        return ReadTool(tool_call.id, tool_name, **tool_kwargs)
-                    case "write":
-                        return WriteTool(tool_call.id, tool_name, **tool_kwargs)
-                    case "bash":
-                        return BashTool(tool_call.id, tool_name, **tool_kwargs)
-                    case "skill":
-                        return SkillTool(tool_call.id, tool_name, **tool_kwargs)
-                    case _:
-                        raise RuntimeError(
-                            "function tool '{tool_name}' not implemented"
-                        )
+        if skill := load_skill(self.skill_name, self.skill_args):
+            if skill.context == "fork":
+                return self.agent.loop(
+                    [
+                        {
+                            "role": "user",
+                            "content": skill.body,
+                        }
+                    ]
+                )
             else:
-                raise RuntimeError("custom tools not supported")
-
-        return list(map(make_tool, tool_calls))
-
-    return None
+                return skill.as_prompt()
+        return ""

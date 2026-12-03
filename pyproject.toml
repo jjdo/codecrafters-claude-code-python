@@ -6,3 +6,12 @@ dependencies = [
     "openai>=3",
     "PyYAML>=6",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest]
+norecursedirs = [".*"]
+python_files = ["*_tests.py"]

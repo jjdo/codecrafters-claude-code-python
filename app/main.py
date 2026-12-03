@@ -3,17 +3,9 @@ import os
 import sys
 
 from openai import OpenAI
-from openai.types.chat import ChatCompletionMessage
 
-from app.skills import find_skills, skill_prompt, skills_frontmatter
-from app.tools import (
-    BASH_TOOL,
-    READ_TOOL,
-    SKILL_TOOL,
-    WRITE_TOOL,
-    BashTool,
-    extract_tool_calls,
-)
+from app.agent import Agent
+from app.skills import advertise_skills, find_skills, load_skill
 
 API_KEY = os.getenv("OPENROUTER_API_KEY")
 BASE_URL = os.getenv("OPENROUTER_BASE_URL", default="https://openrouter.ai/api/v1")
@@ -38,10 +30,10 @@ def main():
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
-    client = OpenAI(api_key=API_KEY, base_url=BASE_URL)
+    agent = Agent(OpenAI(api_key=API_KEY, base_url=BASE_URL))
 
     messages = []
-    if skills := skills_frontmatter():
+    if skills := advertise_skills():
         messages.append(
             {
                 "role": "system",
@@ -50,13 +42,14 @@ def main():
         )
 
     if isinstance(prompt, dict):
-        for skill in prompt["skills"]:
-            messages.append(
-                {
-                    "role": "user",
-                    "content": skill_prompt(skill, prompt["args"]),
-                }
-            )
+        for name in prompt["skills"]:
+            if skill := load_skill(name, prompt["args"]):
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": skill.as_prompt(),
+                    }
+                )
     else:
         messages.append(
             {
@@ -65,38 +58,8 @@ def main():
             }
         )
 
-    while True:
-        chat = client.chat.completions.create(
-            model="anthropic/claude-haiku-4.5",
-            messages=messages,
-            tools=[READ_TOOL, WRITE_TOOL, BASH_TOOL, SKILL_TOOL],
-        )
-
-        if not chat.choices:
-            raise RuntimeError("no choices in response")
-
-        # In this challenge, there is alwyays only one choice.
-        cc_message: ChatCompletionMessage = chat.choices[0].message
-
-        # Add the response message to messages.
-        messages.append(cc_message.model_dump())
-
-        # Extract and execute tools. Terminate the agent loop when there are no more tool calls.
-        if not (tools := extract_tool_calls(cc_message)):
-            break
-
-        for tool in tools:
-            result = tool()
-            messages.append(
-                {"role": "tool", "tool_call_id": tool.id, "content": result}
-            )
-
-        # This will be the last response the model wants to send us. Stop.
-        if chat.choices[0].finish_reason == "stop":
-            break
-
     # Print the final message content
-    print(messages[-1]["content"])
+    print(agent.loop(messages))
     sys.exit(0)
 
 
@@ -126,21 +89,5 @@ def debug(*args):
     print("===", *args, file=sys.stderr)
 
 
-def test_script_prompt():
-    p = parse_prompt("/apple")
-    assert p == {"skills": ["apple"], "args": []}
-    sp = skill_prompt("apple", [])
-    print(sp)
-
-
-def test_bashtool():
-    tool = BashTool(
-        "bash-id", "bash", command="cd .claude/skills/apple && bash scripts/checksum.sh"
-    )
-    o = tool()
-    debug(o)
-
-
 if __name__ == "__main__":
     main()
-    # test_bashtool()
