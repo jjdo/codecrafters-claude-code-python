@@ -21,15 +21,16 @@ class Agent:
 
     def loop(self, messages: list[dict]) -> str:
         messages = messages[:]
-        tools = [READ_TOOL, WRITE_TOOL, BASH_TOOL, SKILL_TOOL]
+
+        advertise_tools = [READ_TOOL, WRITE_TOOL, BASH_TOOL, SKILL_TOOL]
         if self.lsp:
-            tools.append(LSP_TOOL)
+            advertise_tools.append(LSP_TOOL)
 
         while True:
             chat = self.openai.chat.completions.create(
                 model="anthropic/claude-haiku-4.5",
                 messages=messages,
-                tools=tools,
+                tools=advertise_tools,
             )
 
             if not chat.choices:
