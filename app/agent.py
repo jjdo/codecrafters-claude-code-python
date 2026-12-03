@@ -1,9 +1,11 @@
 import json
 import subprocess
 from collections.abc import Callable
+from typing import Annotated, Literal
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.lsp_client import LSPClient
 from app.skills import load_skill
@@ -201,8 +203,6 @@ LSP_TOOL = {
     },
 }
 
-# TODO: Use pydantic for loading tool kwargs
-
 
 class Tool(Callable):
     id: str
@@ -216,51 +216,49 @@ class Tool(Callable):
         raise ValueError(f"Tool {self.name} : " + msg)
 
 
+class ToolArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
 class ReadTool(Tool):
-    file_path: str
+    class Args(ToolArgs):
+        file_path: str
 
     def __init__(self, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
-        if not (file_path := kwargs.get("file_path")):
-            self.raise_error(f"expected 'file_path' argument, got {kwargs}")
-        self.file_path = file_path
+        self.args = ReadTool.Args(**kwargs)
 
     def __call__(self) -> str:
-        with open(self.file_path) as f:
+        with open(self.args.file_path) as f:
             return f.read()
 
 
 class WriteTool(Tool):
-    file_path: str
-    content: str
+    class Args(ToolArgs):
+        file_path: str
+        content: str
 
     def __init__(self, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
-        if not (file_path := kwargs.get("file_path")):
-            self.raise_error(f"expected 'file_path' argument, got {kwargs}")
-        if not (content := kwargs.get("content")):
-            self.raise_error(f"expected 'content' argument, got {kwargs}")
-        self.file_path = file_path
-        self.content = content
+        self.args = WriteTool.Args(**kwargs)
 
     def __call__(self) -> str:
-        with open(self.file_path, "w") as f:
-            f.write(self.content)
-            return self.content
+        with open(self.args.file_path, "w") as f:
+            f.write(self.args.content)
+            return self.args.content
 
 
 class BashTool(Tool):
-    command: str
+    class Args(ToolArgs):
+        command: str
 
     def __init__(self, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
-        if not (command := kwargs.get("command")):
-            self.raise_error(f"expected 'command' argument, got {kwargs}")
-        self.command = command
+        self.args = BashTool.Args(**kwargs)
 
     def __call__(self) -> str:
         cp = subprocess.run(
-            self.command,
+            self.args.command,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -270,25 +268,24 @@ class BashTool(Tool):
         return (
             cp.stdout
             if cp.returncode == 0
-            else f"bash command {self.command} failed: {cp.returncode}"
+            else f"bash command {self.args.command} failed: {cp.returncode}"
         )
 
 
 class SkillTool(Tool):
-    agent: Agent
-    skill_name: str
-    skill_args: list[str]
+    class Args(ToolArgs):
+        name: str
+        args: Annotated[
+            list[str], Field(default=[]), BeforeValidator(lambda s: s.split())
+        ]
 
     def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
+        self.args = SkillTool.Args(**kwargs)
         self.agent = agent
-        if not (name := kwargs.get("name")):
-            self.raise_error(f"expected 'name' argument, got {kwargs}")
-        self.skill_name = name
-        self.skill_args = (kwargs.get("args") or "").split()
 
     def __call__(self) -> str:
-        if skill := load_skill(self.skill_name, self.skill_args):
+        if skill := load_skill(self.args.name, self.args.args):
             if skill.context == "fork":
                 return self.agent.loop(
                     [
@@ -304,27 +301,16 @@ class SkillTool(Tool):
 
 
 class LspTool(Tool):
-    agent: Agent
-    operation: str
-    file_path: str
-    line: int
-    character: int
+    class Args(ToolArgs):
+        operation: Literal["goToDefinition"]
+        file_path: str = Field(alias="filePath")
+        line: int = Field(ge=1)
+        character: int = Field(ge=1)
 
     def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
+        self.args = LspTool.Args(**kwargs)
         self.agent = agent
-        if not (operation := kwargs.get("operation")):
-            self.raise_error(f"expected 'operation' argument, got {kwargs}")
-        self.operation = operation
-        if not (file_path := kwargs.get("filePath")):
-            self.raise_error(f"expected 'filePath' argument, got {kwargs}")
-        self.file_path = file_path
-        if not (line := kwargs.get("line")):
-            self.raise_error(f"expected 'line' argument, got {kwargs}")
-        self.line = line
-        if not (character := kwargs.get("character")):
-            self.raise_error(f"expected 'character' argument, got {kwargs}")
-        self.character = character
 
     def __call__(self) -> str:
         return "LSP is not implemented yet"
