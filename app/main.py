@@ -25,8 +25,6 @@ def main():
     p.add_argument("-p", required=True)
     args = p.parse_args()
 
-    prompt = parse_prompt(args.p)
-
     if not API_KEY:
         raise RuntimeError("OPENROUTER_API_KEY is not set")
 
@@ -40,6 +38,8 @@ def main():
                 "content": SYSTEM_PROMPT.format(skills=skills),
             }
         )
+
+    prompt = parse_prompt(args.p)
 
     if isinstance(prompt, dict):
         for name in prompt["skills"]:

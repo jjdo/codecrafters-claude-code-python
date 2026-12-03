@@ -51,7 +51,7 @@ class Agent:
         # Return the final message content
         return messages[-1]["content"]
 
-    # Parse the reponse message and extract any tool calls found or None if none found.
+    # Parse the response message and extract any tool calls found or None if none found.
     def extract_tool_calls(self, message: ChatCompletionMessage) -> list[Tool] | None:
         if tool_calls := message.tool_calls:
 
