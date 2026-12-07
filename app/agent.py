@@ -5,6 +5,7 @@ from collections.abc import Callable
 from itertools import groupby
 from typing import Annotated, Literal
 from urllib.parse import quote, unquote, urlsplit
+from dataclasses import dataclass
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
@@ -75,7 +76,7 @@ class Agent:
                         case "read":
                             return ReadTool(tool_call.id, tool_name, **tool_kwargs)
                         case "write":
-                            return WriteTool(tool_call.id, tool_name, **tool_kwargs)
+                            return WriteTool(self, tool_call.id, tool_name, **tool_kwargs)
                         case "bash":
                             return BashTool(tool_call.id, tool_name, **tool_kwargs)
                         case "skill":
@@ -233,14 +234,24 @@ class WriteTool(Tool):
         file_path: str
         content: str
 
-    def __init__(self, tool_id: str, tool_name: str, **kwargs):
+    def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
+        self.agent = agent
         self.args = WriteTool.Args(**kwargs)
 
     def __call__(self) -> str:
         with open(self.args.file_path, "w") as f:
             f.write(self.args.content)
-            return self.args.content
+        self.sync_lsp()
+        return self.args.content
+
+    def sync_lsp(self):
+        if lsp := self.agent.lsp:
+            uri = uri_from_path(self.args.file_path)
+            if uri not in LSP_FILES:
+                did_open(lsp, self.args.file_path, self.args.content)
+            else:
+                did_change(lsp, self.args.file_path, self.args.content)
 
 
 class BashTool(Tool):
@@ -366,30 +377,46 @@ class LspTool(Tool):
             did_close(self.lsp, file_uri)
 
 
-# LSP workflow
+# LSP workflow ----------------------------------------------------------------
 
 
-def did_open(lsp: LSPClient, file_path: str) -> str:
-    if not os.path.isabs(file_path):
-        file_path = os.path.abspath(file_path)
+# Python files appear here after a didOpen operation and are removed after a didClose
+# Key: file URI
+# Value: current version.
+LSP_FILES = dict[str, int]
 
-    # For this exercise, no need to worry about this stupid UTF-16 encoding...
-    with open(file_path, "r") as f:
-        text = f.read()
 
-    uri = f"file://{quote(file_path)}"
+def did_open(lsp: LSPClient, file_path: str, content: str | None = None) -> str:
+    uri = uri_from_path(file_path)
+    if uri not in LSP_FILES:
+        # For this exercise, no need to worry about this stupid UTF-16 encoding...
+        if not content:
+            with open(path_from_uri(uri), "r") as f:
+                content = f.read()
 
-    # Send diOpen notification and wait for response
-    lsp.notify(
-        "textDocument/didOpen",
-        {"textDocument": {"uri": uri, "languageId": "python", "version": 1, "text": text}},
-    )
+        lsp.notify(
+            "textDocument/didOpen",
+            {"textDocument": {"uri": uri, "languageId": "python", "version": 1, "text": content}},
+        )
 
+        LSP_FILES[uri] = 1
     return uri
 
 
+def did_change(lsp: LSPClient, file_path: str, content: str):
+    uri = uri_from_path(file_path)
+    version = LSP_FILES[uri] + 1
+
+    lsp.notify(
+        "textDocument/didChange",
+        {"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": content}]},
+    )
+
+    LSP_FILES[uri] = version
+
+
 def did_close(lsp: LSPClient, uri: str | None):
-    if uri:
+    if uri and uri in LSP_FILES:
         lsp.notify(
             "textDocument/didClose",
             {
@@ -398,6 +425,7 @@ def did_close(lsp: LSPClient, uri: str | None):
                 }
             },
         )
+        del LSP_FILES[uri]
 
 
 # LSP Location response
@@ -428,10 +456,24 @@ class Location(BaseModel):
 
     @property
     def file_name(self) -> str:
-        uri = urlsplit(self.uri)
-        _, file_path = os.path.split(unquote(uri.path))
-        return file_path
+        return path_from_uri(self.uri)
 
     @property
     def start(self) -> Position:
         return self.range.start
+
+
+# Utilities -------------------------------------------------------------------
+
+
+def uri_from_path(file_path: str) -> str:
+    if not os.path.isabs(file_path):
+        file_path = os.path.abspath(file_path)
+
+    return f"file://{quote(file_path)}"
+
+
+def path_from_uri(uri: str) -> str:
+    uri = urlsplit(uri)
+    _, file_path = os.path.split(unquote(uri.path))
+    return file_path
