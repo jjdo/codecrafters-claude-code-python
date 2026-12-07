@@ -315,7 +315,7 @@ class LspTool(Tool):
                 self.raise_error(f"LSP operation '{self.args.operation}' not supported")
 
     def go_to_definition(self) -> str:
-        file_uri = did_open(self.args.file_path)
+        file_uri = did_open(self.lsp, self.args.file_path)
         try:
             location = self.lsp.request(
                 "textDocument/definition",
@@ -330,10 +330,10 @@ class LspTool(Tool):
             loc = Location.model_construct(**location)
             return f"Defined in {loc.file_name}:{loc.start.line + 1}:{loc.start.character + 1}"
         finally:
-            did_close(file_uri)
+            did_close(self.lsp, file_uri)
 
     def find_references(self) -> str:
-        file_uri = did_open(self.args.file_path)
+        file_uri = did_open(self.lsp, self.args.file_path)
         try:
             locations = self.lsp.request(
                 "textDocument/reference",
@@ -364,7 +364,7 @@ class LspTool(Tool):
 
             return references.format(len(locations), len(groups))
         finally:
-            did_close(file_uri)
+            did_close(self.lsp, file_uri)
 
 
 # LSP workflow
