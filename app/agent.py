@@ -383,7 +383,7 @@ class LspTool(Tool):
 # Python files appear here after a didOpen operation and are removed after a didClose
 # Key: file URI
 # Value: current version.
-LSP_FILES = dict[str, int]
+LSP_FILES: dict[str, int] = {}
 
 
 def did_open(lsp: LSPClient, file_path: str, content: str | None = None) -> str:
