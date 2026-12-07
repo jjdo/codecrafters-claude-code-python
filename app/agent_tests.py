@@ -75,7 +75,8 @@ def test_lsp_references():
     groups = [
         list(g)
         for k, g in itertools.groupby(
-            (Location.model_construct(**l) for l in locations), key=lambda l: l.uri
+            (Location.model_validate(l) for l in locations), key=lambda l: l.uri
         )
     ]
     assert len(groups) == 2
+    print("*** groups : ", groups)

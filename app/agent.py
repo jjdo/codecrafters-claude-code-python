@@ -327,7 +327,7 @@ class LspTool(Tool):
             if not location:
                 return "No definition found"
 
-            loc = Location.model_construct(**location)
+            loc = Location.model_validate(location)
             return f"Defined in {loc.file_name}:{loc.start.line + 1}:{loc.start.character + 1}"
         finally:
             did_close(self.lsp, file_uri)
@@ -351,7 +351,7 @@ class LspTool(Tool):
             groups = [
                 list(g)
                 for _, g in groupby(
-                    (Location.model_construct(**l) for l in locations), key=lambda l: l.uri
+                    (Location.model_validate(l) for l in locations), key=lambda l: l.uri
                 )
             ]
 
