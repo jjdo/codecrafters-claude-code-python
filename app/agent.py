@@ -336,7 +336,7 @@ class LspTool(Tool):
         file_uri = did_open(self.lsp, self.args.file_path)
         try:
             locations = self.lsp.request(
-                "textDocument/reference",
+                "textDocument/references",
                 {
                     "textDocument": {"uri": file_uri},
                     "position": {"line": self.args.line - 1, "character": self.args.character - 1},
