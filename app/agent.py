@@ -1,8 +1,10 @@
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
 from typing import Annotated, Literal
+from urllib.parse import quote, urlsplit, unquote
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
@@ -304,5 +306,55 @@ class LspTool(Tool):
         self.lsp = lsp
 
     def __call__(self) -> str:
-        print("=== LSP configuration", self.lsp.extension_to_language, file=sys.stderr)
-        return "LSP is not implemented yet"
+        return go_to_definition(self.lsp, self.file_path, self.line, self.character)
+
+
+# LSP's goToDefintion
+def go_to_definition(lsp: LSPClient, file_path: str, line: int, character: int):
+    if not os.path.isabs(file_path):
+        file_path = os.path.abspath(file_path)
+
+    # For this exercise, no need to worry about this stupid UTF-16 encoding...
+    with open(file_path, "r") as f:
+        text = f.readall()
+
+    uri = f"file://{quote(file_path)}"
+    did_open = False
+
+    try:
+        # Send diOpen notification and wait for response
+        lsp.notify(
+            "textDocument/didOpen",
+            {"textDocument": {"uri": uri, "languageId": "python", "version": 1, "text": text}},
+        )
+        did_open = True
+        # Send the defintion request
+        loc = lsp.request(
+            "textDocument/definition",
+            {
+                "textDocument": {"uri": uri},
+                "position": {"line": line - 1, "character": character - 1},
+            },
+        )
+        # A single Location, return defintion to LLM
+        return definition(loc)
+    finally:
+        if did_open:
+            lsp.notify(
+                "textDocument/didClose",
+                {
+                    "textDocument": {
+                        "uri": uri,
+                    }
+                },
+            )
+
+
+def definition(loc: dict | None) -> str:
+    if loc:
+        uri = urlsplit(loc["uri"])
+        _, file_path = os.path.split(unquote(uri.path))
+        start_line = loc["range"]["start"]["line"]
+        start_char = loc["range"]["start"]["character"]
+        return f"Defined in {file_path}:{start_line + 1}:{start_char + 1}"
+    return "Definition not found"
