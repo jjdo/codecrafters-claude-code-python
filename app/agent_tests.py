@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.agent import BashTool, LspTool, ReadTool, SkillTool, WriteTool
+from app.agent import BashTool, LspTool, ReadTool, SkillTool, WriteTool, Location
 
 
 def test_read_tool_args():
@@ -32,9 +32,7 @@ def test_skilltool_args():
 
 
 def test_lsptool_args():
-    tool_args = LspTool.Args(
-        operation="goToDefinition", filePath="/some/path", line=1, character=1
-    )
+    tool_args = LspTool.Args(operation="goToDefinition", filePath="/some/path", line=1, character=1)
     assert tool_args.operation == "goToDefinition"
     assert tool_args.file_path == "/some/path"
     assert tool_args.line == 1
@@ -48,13 +46,36 @@ def test_lsptool_bad_operation():
 
 def test_lsptool_bad_line():
     with pytest.raises(ValidationError):
-        LspTool.Args(
-            operation="goToDefinition", filePath="/some/path", line=0, character=1
-        )
+        LspTool.Args(operation="goToDefinition", filePath="/some/path", line=0, character=1)
 
 
 def test_lsptool_bad_character():
     with pytest.raises(ValidationError):
-        LspTool.Args(
-            operation="goToDefinition", filePath="/some/path", line=1, character=0
+        LspTool.Args(operation="goToDefinition", filePath="/some/path", line=1, character=0)
+
+
+def test_lsp_references():
+    locations = [
+        {
+            "uri": "file:///project/reports.py",
+            "range": {"start": {"line": 4, "character": 11}, "end": {"line": 4, "character": 16}},
+        },
+        {
+            "uri": "file:///project/reports.py",
+            "range": {"start": {"line": 4, "character": 27}, "end": {"line": 4, "character": 32}},
+        },
+        {
+            "uri": "file:///project/pricing.py",
+            "range": {"start": {"line": 1, "character": 11}, "end": {"line": 1, "character": 32}},
+        },
+    ]
+
+    import itertools
+
+    groups = [
+        list(g)
+        for k, g in itertools.groupby(
+            (Location.model_construct(**l) for l in locations), key=lambda l: l.uri
         )
+    ]
+    assert len(groups) == 2

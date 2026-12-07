@@ -1,14 +1,14 @@
 import json
 import os
 import subprocess
-import sys
 from collections.abc import Callable
+from itertools import groupby
 from typing import Annotated, Literal
-from urllib.parse import quote, urlsplit, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, NonNegativeInt
 
 from app.lsp_client import LSPClient
 from app.skills import load_skill
@@ -173,11 +173,11 @@ LSP_TOOL = {
     "type": "function",
     "function": {
         "name": "LSP",
-        "description": "Returns the file, line, and character where a symbol is defined.",
+        "description": "Returns the file, line, and character where a symbol is defined (goToDefinition) or used (findReferences).",
         "parameters": {
             "type": "object",
             "properties": {
-                "operation": {"type": "string", "enum": ["goToDefinition"]},
+                "operation": {"type": "string", "enum": ["goToDefinition", "findReferences"]},
                 "filePath": {
                     "type": "string",
                     "description": "Absolute path, or a path relative to the agent's current working directory.",
@@ -295,7 +295,7 @@ class SkillTool(Tool):
 
 class LspTool(Tool):
     class Args(ToolArgs):
-        operation: Literal["goToDefinition"]
+        operation: Literal["goToDefinition", "findReferences"]
         file_path: str = Field(alias="filePath")
         line: int = Field(ge=1)
         character: int = Field(ge=1)
@@ -306,11 +306,71 @@ class LspTool(Tool):
         self.lsp = lsp
 
     def __call__(self) -> str:
-        return go_to_definition(self.lsp, self.args.file_path, self.args.line, self.args.character)
+        match self.operation:
+            case "goToDefinition":
+                return self.go_to_definition()
+            case "findReferences":
+                return self.find_references()
+            case _:
+                self.raise_error(f"LSP operation '{self.operation}' not supported")
+
+    def go_to_definition(self) -> str:
+        file_uri = did_open(self.file_path)
+        try:
+            location = self.lsp.request(
+                "textDocument/definition",
+                {
+                    "textDocument": {"uri": file_uri},
+                    "position": {"line": self.line - 1, "character": self.character - 1},
+                },
+            )
+            if not location:
+                return "No definition found"
+
+            loc = Location.model_construct(**location)
+            return f"Defined in {loc.file_name}:{loc.start.line + 1}:{loc.start.character + 1}"
+        finally:
+            did_close(file_uri)
+
+    def find_references(self) -> str:
+        file_uri = did_open(self.file_path)
+        try:
+            locations = self.lsp.request(
+                "textDocument/reference",
+                {
+                    "textDocument": {"uri": file_uri},
+                    "position": {"line": self.line - 1, "character": self.character - 1},
+                    "context": {"includeDeclaration": True},
+                },
+            )
+            if not locations:
+                return "No references found"
+
+            # A list of Locations. Collect them per file. Assumed to be already ordered
+            # per file.
+            groups = [
+                list(g)
+                for _, g in groupby(
+                    (Location.model_construct(**l) for l in locations), key=lambda l: l.uri
+                )
+            ]
+
+            references = "Found {} references across {} files:\n"
+            for locs in groups:
+                references += f"\n{locs[0].file_name}:\n"
+                references += "\n".join(
+                    f"  Line {loc.start.line + 1}:{loc.start.character + 1}" for loc in locs
+                )
+
+            return references.format(len(locations), len(groups))
+        finally:
+            did_close(file_uri)
 
 
-# LSP's goToDefintion
-def go_to_definition(lsp: LSPClient, file_path: str, line: int, character: int):
+# LSP workflow
+
+
+def did_open(lsp: LSPClient, file_path: str) -> str:
     if not os.path.isabs(file_path):
         file_path = os.path.abspath(file_path)
 
@@ -319,42 +379,56 @@ def go_to_definition(lsp: LSPClient, file_path: str, line: int, character: int):
         text = f.read()
 
     uri = f"file://{quote(file_path)}"
-    did_open = False
 
-    try:
-        # Send diOpen notification and wait for response
+    # Send diOpen notification and wait for response
+    lsp.notify(
+        "textDocument/didOpen",
+        {"textDocument": {"uri": uri, "languageId": "python", "version": 1, "text": text}},
+    )
+
+    return uri
+
+
+def did_close(lsp: LSPClient, uri: str | None):
+    if uri:
         lsp.notify(
-            "textDocument/didOpen",
-            {"textDocument": {"uri": uri, "languageId": "python", "version": 1, "text": text}},
-        )
-        did_open = True
-        # Send the defintion request
-        loc = lsp.request(
-            "textDocument/definition",
+            "textDocument/didClose",
             {
-                "textDocument": {"uri": uri},
-                "position": {"line": line - 1, "character": character - 1},
+                "textDocument": {
+                    "uri": uri,
+                }
             },
         )
-        # A single Location, return defintion to LLM
-        return definition(loc)
-    finally:
-        if did_open:
-            lsp.notify(
-                "textDocument/didClose",
-                {
-                    "textDocument": {
-                        "uri": uri,
-                    }
-                },
-            )
 
 
-def definition(loc: dict | None) -> str:
-    if loc:
-        uri = urlsplit(loc["uri"])
+# LSP Location response
+
+
+class Position(BaseModel):
+    """Line position in a document (zero-based)."""
+
+    line: NonNegativeInt
+    """Character offset on a line in a document (zero-based). The meaning of
+    this offset is determined by the negotiated `PositionEncodingKind`.
+    If the character value is greater than the line length it defaults back
+    to the line length."""
+    character: NonNegativeInt
+
+
+class Range(BaseModel):
+    """The range's start position."""
+
+    start: Position
+    """The range's end position."""
+    end: Position
+
+
+class Location(BaseModel):
+    uri: str
+    range: Range
+
+    @property
+    def file_name(self) -> str:
+        uri = urlsplit(self.uri)
         _, file_path = os.path.split(unquote(uri.path))
-        start_line = loc["range"]["start"]["line"]
-        start_char = loc["range"]["start"]["character"]
-        return f"Defined in {file_path}:{start_line + 1}:{start_char + 1}"
-    return "Definition not found"
+        return file_path
