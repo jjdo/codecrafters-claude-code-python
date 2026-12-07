@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 from collections.abc import Callable
 from typing import Annotated, Literal
 
@@ -50,9 +51,7 @@ class Agent:
 
             for tool in tools:
                 result = tool()
-                messages.append(
-                    {"role": "tool", "tool_call_id": tool.id, "content": result}
-                )
+                messages.append({"role": "tool", "tool_call_id": tool.id, "content": result})
 
             # This will be the last response the model wants to send us. Stop.
             if chat.choices[0].finish_reason == "stop":
@@ -78,15 +77,11 @@ class Agent:
                         case "bash":
                             return BashTool(tool_call.id, tool_name, **tool_kwargs)
                         case "skill":
-                            return SkillTool(
-                                self, tool_call.id, tool_name, **tool_kwargs
-                            )
+                            return SkillTool(self, tool_call.id, tool_name, **tool_kwargs)
                         case "lsp":
-                            return LspTool(self, tool_call.id, tool_name, **tool_kwargs)
+                            return LspTool(self.lsp, tool_call.id, tool_name, **tool_kwargs)
                         case _:
-                            raise RuntimeError(
-                                "function tool '{tool_name}' not implemented"
-                            )
+                            raise RuntimeError("function tool '{tool_name}' not implemented")
                 else:
                     raise RuntimeError("custom tools not supported")
 
@@ -145,9 +140,7 @@ BASH_TOOL = {
         "parameters": {
             "type": "object",
             "required": ["command"],
-            "properties": {
-                "command": {"type": "string", "description": "The command to execute"}
-            },
+            "properties": {"command": {"type": "string", "description": "The command to execute"}},
         },
     },
 }
@@ -275,9 +268,7 @@ class BashTool(Tool):
 class SkillTool(Tool):
     class Args(ToolArgs):
         name: str
-        args: Annotated[
-            list[str], Field(default=[]), BeforeValidator(lambda s: s.split())
-        ]
+        args: Annotated[list[str], Field(default=[]), BeforeValidator(lambda s: s.split())]
 
     def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
@@ -307,10 +298,11 @@ class LspTool(Tool):
         line: int = Field(ge=1)
         character: int = Field(ge=1)
 
-    def __init__(self, agent: Agent, tool_id: str, tool_name: str, **kwargs):
+    def __init__(self, lsp: LSPClient, tool_id: str, tool_name: str, **kwargs):
         super().__init__(tool_id, tool_name)
         self.args = LspTool.Args(**kwargs)
-        self.agent = agent
+        self.lsp = lsp
 
     def __call__(self) -> str:
+        print("=== LSP configuration", self.lsp.extension_to_language, file=sys.stderr)
         return "LSP is not implemented yet"
