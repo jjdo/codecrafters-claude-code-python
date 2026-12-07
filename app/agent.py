@@ -357,8 +357,7 @@ class LspTool(Tool):
 
             references = "Found {} references across {} files:\n"
             for locs in groups:
-                references += f"\n{locs[0].file_name}:\n"
-                references += "\n".join(
+                references += f"\n{locs[0].file_name}:\n" + "\n".join(
                     f"  Line {loc.start.line + 1}:{loc.start.character + 1}" for loc in locs
                 )
 
