@@ -306,22 +306,22 @@ class LspTool(Tool):
         self.lsp = lsp
 
     def __call__(self) -> str:
-        match self.operation:
+        match self.args.operation:
             case "goToDefinition":
                 return self.go_to_definition()
             case "findReferences":
                 return self.find_references()
             case _:
-                self.raise_error(f"LSP operation '{self.operation}' not supported")
+                self.raise_error(f"LSP operation '{self.args.operation}' not supported")
 
     def go_to_definition(self) -> str:
-        file_uri = did_open(self.file_path)
+        file_uri = did_open(self.args.file_path)
         try:
             location = self.lsp.request(
                 "textDocument/definition",
                 {
                     "textDocument": {"uri": file_uri},
-                    "position": {"line": self.line - 1, "character": self.character - 1},
+                    "position": {"line": self.args.line - 1, "character": self.args.character - 1},
                 },
             )
             if not location:
@@ -333,13 +333,13 @@ class LspTool(Tool):
             did_close(file_uri)
 
     def find_references(self) -> str:
-        file_uri = did_open(self.file_path)
+        file_uri = did_open(self.args.file_path)
         try:
             locations = self.lsp.request(
                 "textDocument/reference",
                 {
                     "textDocument": {"uri": file_uri},
-                    "position": {"line": self.line - 1, "character": self.character - 1},
+                    "position": {"line": self.args.line - 1, "character": self.args.character - 1},
                     "context": {"includeDeclaration": True},
                 },
             )

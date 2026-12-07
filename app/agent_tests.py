@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.agent import BashTool, LspTool, ReadTool, SkillTool, WriteTool, Location
+from app.agent import BashTool, Location, LspTool, ReadTool, SkillTool, WriteTool
 
 
 def test_read_tool_args():
