@@ -316,7 +316,7 @@ def go_to_definition(lsp: LSPClient, file_path: str, line: int, character: int):
 
     # For this exercise, no need to worry about this stupid UTF-16 encoding...
     with open(file_path, "r") as f:
-        text = f.readall()
+        text = f.read()
 
     uri = f"file://{quote(file_path)}"
     did_open = False
