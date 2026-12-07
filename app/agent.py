@@ -432,3 +432,7 @@ class Location(BaseModel):
         uri = urlsplit(self.uri)
         _, file_path = os.path.split(unquote(uri.path))
         return file_path
+
+    @property
+    def start(self) -> Position:
+        return self.range.start
