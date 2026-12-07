@@ -306,7 +306,7 @@ class LspTool(Tool):
         self.lsp = lsp
 
     def __call__(self) -> str:
-        return go_to_definition(self.lsp, self.file_path, self.line, self.character)
+        return go_to_definition(self.lsp, self.args.file_path, self.args.line, self.args.character)
 
 
 # LSP's goToDefintion
