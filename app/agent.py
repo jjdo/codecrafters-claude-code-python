@@ -468,8 +468,8 @@ def notifications(lsp: LSPClient) -> str:
         diagnostics = []
         for n in nl:
             params = PublishDiagnosticsParams(**n["params"])
-            # Assume that if there is a version, the file is open?
-            if params.version and params.version != OPEN_FILES[params.uri]:
+            # If the file is not yet opende, assume version 1 ?
+            if params.version and params.version != OPEN_FILES.get(params.uri, 1):
                 continue
             # No version or version matches
             diagnostics.append(
