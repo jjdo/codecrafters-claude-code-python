@@ -317,15 +317,18 @@ class LspTool(Tool):
         self.lsp = lsp
 
     def __call__(self) -> str:
+        prompt = ""
         match self.args.operation:
             case "goToDefinition":
-                return self.go_to_definition()
+                prompt = self.go_to_definition()
             case "findReferences":
-                return self.find_references()
+                prompt = self.find_references()
             case _:
                 self.raise_error(f"LSP operation '{self.args.operation}' not supported")
 
-        # TODO: Process diagnostics notifications
+        if diagnostics := notifications(self.lsp):
+            prompt += diagnostics
+        return prompt
 
     def go_to_definition(self) -> str:
         uri = uri_from_path(self.args.file_path)
