@@ -2,10 +2,10 @@ import json
 import os
 import subprocess
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from itertools import groupby
 from typing import Annotated, Literal
 from urllib.parse import quote, unquote, urlsplit
-from dataclasses import dataclass
 
 from openai import OpenAI
 from openai.types.chat import ChatCompletionMessage, ChatCompletionMessageToolCall
@@ -248,10 +248,10 @@ class WriteTool(Tool):
     def sync_lsp(self):
         if lsp := self.agent.lsp:
             uri = uri_from_path(self.args.file_path)
-            if uri not in LSP_FILES:
-                did_open(lsp, self.args.file_path, self.args.content)
+            if uri not in OPEN_FILES:
+                did_open(lsp, uri, self.args.content)
             else:
-                did_change(lsp, self.args.file_path, self.args.content)
+                did_change(lsp, uri, self.args.content)
 
 
 class BashTool(Tool):
@@ -325,31 +325,36 @@ class LspTool(Tool):
             case _:
                 self.raise_error(f"LSP operation '{self.args.operation}' not supported")
 
+        # TODO: Process diagnostics notifications
+
     def go_to_definition(self) -> str:
-        file_uri = did_open(self.lsp, self.args.file_path)
+        uri = uri_from_path(self.args.file_path)
+        did_open(self.lsp, uri, load_text(self.args.file_path))
         try:
             location = self.lsp.request(
                 "textDocument/definition",
                 {
-                    "textDocument": {"uri": file_uri},
+                    "textDocument": {"uri": uri},
                     "position": {"line": self.args.line - 1, "character": self.args.character - 1},
                 },
             )
             if not location:
                 return "No definition found"
 
+            # TODO: Use ctor instead
             loc = Location.model_validate(location)
             return f"Defined in {loc.file_name}:{loc.start.line + 1}:{loc.start.character + 1}"
         finally:
-            did_close(self.lsp, file_uri)
+            did_close(self.lsp, uri)
 
     def find_references(self) -> str:
-        file_uri = did_open(self.lsp, self.args.file_path)
+        uri = uri_from_path(self.args.file_path)
+        did_open(self.lsp, uri, load_text(self.args.file_path))
         try:
             locations = self.lsp.request(
                 "textDocument/references",
                 {
-                    "textDocument": {"uri": file_uri},
+                    "textDocument": {"uri": uri},
                     "position": {"line": self.args.line - 1, "character": self.args.character - 1},
                     "context": {"includeDeclaration": True},
                 },
@@ -362,7 +367,9 @@ class LspTool(Tool):
             groups = [
                 list(g)
                 for _, g in groupby(
-                    (Location.model_validate(l) for l in locations), key=lambda l: l.uri
+                    # TODO: Use ctor instead
+                    (Location.model_validate(l) for l in locations),
+                    key=lambda l: l.uri,
                 )
             ]
 
@@ -374,49 +381,38 @@ class LspTool(Tool):
 
             return references.format(len(locations), len(groups))
         finally:
-            did_close(self.lsp, file_uri)
+            did_close(self.lsp, uri)
 
 
-# LSP workflow ----------------------------------------------------------------
+# LSP notifications -----------------------------------------------------------
 
 
 # Python files appear here after a didOpen operation and are removed after a didClose
-# Key: file URI
-# Value: current version.
-LSP_FILES: dict[str, int] = {}
+# key: file URI, value: version
+OPEN_FILES: dict[str, int] = {}
 
 
-def did_open(lsp: LSPClient, file_path: str, content: str | None = None) -> str:
-    uri = uri_from_path(file_path)
-    if uri not in LSP_FILES:
-        # For this exercise, no need to worry about this stupid UTF-16 encoding...
-        if not content:
-            with open(path_from_uri(uri), "r") as f:
-                content = f.read()
-
+def did_open(lsp: LSPClient, uri: str, content: str):
+    if uri not in OPEN_FILES:
         lsp.notify(
             "textDocument/didOpen",
             {"textDocument": {"uri": uri, "languageId": "python", "version": 1, "text": content}},
         )
 
-        LSP_FILES[uri] = 1
-    return uri
+        OPEN_FILES[uri] = 1
 
 
-def did_change(lsp: LSPClient, file_path: str, content: str):
-    uri = uri_from_path(file_path)
-    version = LSP_FILES[uri] + 1
-
+def did_change(lsp: LSPClient, uri: str, content: str):
+    version = OPEN_FILES[uri] + 1
     lsp.notify(
         "textDocument/didChange",
         {"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": content}]},
     )
-
-    LSP_FILES[uri] = version
+    OPEN_FILES[uri] = version
 
 
 def did_close(lsp: LSPClient, uri: str | None):
-    if uri and uri in LSP_FILES:
+    if uri and uri in OPEN_FILES:
         lsp.notify(
             "textDocument/didClose",
             {
@@ -425,28 +421,90 @@ def did_close(lsp: LSPClient, uri: str | None):
                 }
             },
         )
-        del LSP_FILES[uri]
+        del OPEN_FILES[uri]
 
 
-# LSP Location response
+@dataclass
+class Diagnostics:
+    cursor: int = 0
+    # key: file URI, value: set of Diagnostic hashes already seen
+    diagnostics: dict[str, set[int]] = field(default_factory=dict)  # ignore: UP037
+
+    # Updates the current diagnostics with the new ones and returns the
+    # list of new issues to report.
+    def update(self, uri: str, new_diagnostics: list["Diagnostic"]) -> list["Diagnostic"]:
+        if uri not in self.diagnostics or not new_diagnostics:
+            self.diagnostics[uri] = set()
+
+        diagnostics = []
+        last_diagnostics = self.diagnostics[uri]
+        for nd in new_diagnostics:
+            if (hd := hash(nd)) not in last_diagnostics:
+                last_diagnostics.add(hd)
+                diagnostics.append(nd)
+
+        return diagnostics
+
+
+# Notifications cursor
+DIAGNOSTICS: Diagnostics = Diagnostics()
+
+
+def notifications(lsp: LSPClient) -> str:
+    def publish_diagnostics(d: dict) -> bool:
+        return d["method"] == "textDocument/publishDiagnostics"
+
+    result = lsp.notifications(after=DIAGNOSTICS.cursor)
+    next_cursor = result["cursor"]
+    try:
+        # Extract diagnostics
+        if not (nl := list(filter(publish_diagnostics, result["notifications"]))):
+            return ""
+
+        # list of tuples (file name, list[Diagnostic])
+        diagnostics = []
+        for n in nl:
+            params = PublishDiagnosticsParams(**n["params"])
+            # Assume that if there is a version, the file is open?
+            if params.version and params.version != OPEN_FILES[params.uri]:
+                continue
+            # No version or version matches
+            diagnostics.append(
+                (params.file_name, DIAGNOSTICS.update(params.uri, params.diagnostics))
+            )
+
+        if not diagnostics:
+            return ""
+
+        new_diagnostics = "The following new diagnostic issues were detected:\n"
+        for file_name, issues in diagnostics:
+            new_diagnostics += f"\n{file_name}:\n" + "\n".join(
+                f"  Line[{iss.start.line + 1}:{iss.start.character + 1}] {iss.message}"
+                for iss in issues
+            )
+
+        return f"<new-diagnostics>{new_diagnostics}</new-diagnostics>"
+    finally:
+        DIAGNOSTICS.cursor = next_cursor
+
+
+# LSP structs
 
 
 class Position(BaseModel):
-    """Line position in a document (zero-based)."""
-
+    # Line position in a document (zero-based).
     line: NonNegativeInt
-    """Character offset on a line in a document (zero-based). The meaning of
-    this offset is determined by the negotiated `PositionEncodingKind`.
-    If the character value is greater than the line length it defaults back
-    to the line length."""
+    # Character offset on a line in a document (zero-based). The meaning of
+    # this offset is determined by the negotiated `PositionEncodingKind`.
+    # If the character value is greater than the line length it defaults back
+    # to the line length.
     character: NonNegativeInt
 
 
 class Range(BaseModel):
-    """The range's start position."""
-
+    # The range's start position.
     start: Position
-    """The range's end position."""
+    # The range's end position.
     end: Position
 
 
@@ -463,6 +521,38 @@ class Location(BaseModel):
         return self.range.start
 
 
+class Diagnostic(BaseModel):
+    # A diagnostic message.
+    range: Range
+    # The diagnostic's severity.
+    # # Normally optional but the "notifications" action always returns it.
+    severity: int
+    # The diagnostic's message.
+    message: str
+    # Ignored optional fields:
+    # code, codeDescription, source, tags, relatedInformation, data.
+
+    def __hash__(self) -> int:
+        return hash((self.start.line, self.start.character, self.message))
+
+    @property
+    def start(self) -> Position:
+        return self.range.start
+
+
+class PublishDiagnosticsParams(BaseModel):
+    # The URI for which diagnostic information is reported.
+    uri: str
+    # The version number of the document the diagnostics are published for.
+    version: int | None = None
+    # An array of diagnostic information items.
+    diagnostics: list[Diagnostic]
+
+    @property
+    def file_name(self) -> str:
+        return path_from_uri(self.uri)
+
+
 # Utilities -------------------------------------------------------------------
 
 
@@ -477,3 +567,8 @@ def path_from_uri(uri: str) -> str:
     uri = urlsplit(uri)
     _, file_path = os.path.split(unquote(uri.path))
     return file_path
+
+
+def load_text(file_path: str) -> str:
+    with open(file_path, "r") as f:
+        return f.read()

@@ -1,7 +1,19 @@
 import pytest
 from pydantic import ValidationError
+from unittest.mock import Mock
 
-from app.agent import BashTool, Location, LspTool, ReadTool, SkillTool, WriteTool
+from app.agent import (
+    BashTool,
+    Diagnostics,
+    Diagnostic,
+    Location,
+    LspTool,
+    PublishDiagnosticsParams,
+    ReadTool,
+    SkillTool,
+    WriteTool,
+    notifications,
+)
 
 
 def test_read_tool_args():
@@ -79,4 +91,118 @@ def test_lsp_references():
         )
     ]
     assert len(groups) == 2
-    print("*** groups : ", groups)
+
+
+def test_lsp_diagnostics_update():
+    # Empty diagnostics
+    diagnostics = Diagnostics()
+    assert diagnostics.update("file:///project/reports.py", []) == []
+
+    notifications = [
+        {
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": "file:///project/checkout.py",
+                "version": 1,
+                "diagnostics": [
+                    {
+                        "range": {
+                            "start": {"line": 4, "character": 11},
+                            "end": {"line": 4, "character": 32},
+                        },
+                        "severity": 1,
+                        "message": "Type Price is not assignable to return type int",
+                    }
+                ],
+            },
+        }
+    ]
+
+    params = PublishDiagnosticsParams(**notifications[0]["params"])
+    assert diagnostics.update("file:///project/reports.py", params.diagnostics) == [
+        Diagnostic(**notifications[0]["params"]["diagnostics"][0])
+    ]
+
+    # Report only new diagnostic at diagnostics[1]
+    notifications = [
+        {
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": "file:///project/checkout.py",
+                "version": 1,
+                "diagnostics": [
+                    {
+                        "range": {
+                            "start": {"line": 4, "character": 11},
+                            "end": {"line": 4, "character": 32},
+                        },
+                        "severity": 1,
+                        "message": "Type Price is not assignable to return type int",
+                    },
+                    {
+                        "range": {
+                            "start": {"line": 10, "character": 0},
+                            "end": {"line": 4, "character": 32},
+                        },
+                        "severity": 1,
+                        "message": "This is another diagnostic",
+                    },
+                ],
+            },
+        }
+    ]
+    params = PublishDiagnosticsParams(**notifications[0]["params"])
+    assert diagnostics.update("file:///project/reports.py", params.diagnostics) == [
+        Diagnostic(**notifications[0]["params"]["diagnostics"][1])
+    ]
+
+    # Empty new diagnostics
+    assert diagnostics.update("file:///project/reports.py", []) == []
+
+
+def test_lsp_notifications(monkeypatch):
+    mock_lsp = Mock()
+    mock_lsp.notifications = Mock(
+        return_value={
+            "cursor": 1,
+            "notifications": [
+                {
+                    "method": "textDocument/publishDiagnostics",
+                    "params": {
+                        "uri": "file:///project/checkout.py",
+                        "version": 1,
+                        "diagnostics": [
+                            {
+                                "range": {
+                                    "start": {"line": 4, "character": 11},
+                                    "end": {"line": 4, "character": 32},
+                                },
+                                "severity": 1,
+                                "message": "Type Price is not assignable to return type int",
+                            },
+                            {
+                                "range": {
+                                    "start": {"line": 10, "character": 0},
+                                    "end": {"line": 4, "character": 32},
+                                },
+                                "severity": 1,
+                                "message": "This is another diagnostic",
+                            },
+                        ],
+                    },
+                }
+            ],
+        }
+    )
+
+    # Open file version must match
+    monkeypatch.setattr("app.agent.OPEN_FILES", {"file:///project/checkout.py": 1})
+
+    assert (
+        notifications(mock_lsp)
+        == """<new-diagnostics>The following new diagnostic issues were detected:
+
+checkout.py:
+  Line[5:12] Type Price is not assignable to return type int
+  Line[11:1] This is another diagnostic</new-diagnostics>"""
+    )
