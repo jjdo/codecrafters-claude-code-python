@@ -344,8 +344,7 @@ class LspTool(Tool):
             if not location:
                 return "No definition found"
 
-            # TODO: Use ctor instead
-            loc = Location.model_validate(location)
+            loc = Location(**location)
             return f"Defined in {loc.file_name}:{loc.start.line + 1}:{loc.start.character + 1}"
         finally:
             did_close(self.lsp, uri)
@@ -370,8 +369,7 @@ class LspTool(Tool):
             groups = [
                 list(g)
                 for _, g in groupby(
-                    # TODO: Use ctor instead
-                    (Location.model_validate(l) for l in locations),
+                    (Location(**l) for l in locations),
                     key=lambda l: l.uri,
                 )
             ]
@@ -385,6 +383,68 @@ class LspTool(Tool):
             return references.format(len(locations), len(groups))
         finally:
             did_close(self.lsp, uri)
+
+
+class Position(BaseModel):
+    # Line position in a document (zero-based).
+    line: NonNegativeInt
+    # Character offset on a line in a document (zero-based). The meaning of
+    # this offset is determined by the negotiated `PositionEncodingKind`.
+    # If the character value is greater than the line length it defaults back
+    # to the line length.
+    character: NonNegativeInt
+
+
+class Range(BaseModel):
+    # The range's start position.
+    start: Position
+    # The range's end position.
+    end: Position
+
+
+class Location(BaseModel):
+    uri: str
+    range: Range
+
+    @property
+    def file_name(self) -> str:
+        return filename_from_uri(self.uri)
+
+    @property
+    def start(self) -> Position:
+        return self.range.start
+
+
+class Diagnostic(BaseModel):
+    # A diagnostic message.
+    range: Range
+    # The diagnostic's severity.
+    # # Normally optional but the "notifications" action always returns it.
+    severity: int
+    # The diagnostic's message.
+    message: str
+    # Ignored optional fields:
+    # code, codeDescription, source, tags, relatedInformation, data.
+
+    def __hash__(self) -> int:
+        return hash((self.start.line, self.start.character, self.message))
+
+    @property
+    def start(self) -> Position:
+        return self.range.start
+
+
+class PublishDiagnosticsParams(BaseModel):
+    # The URI for which diagnostic information is reported.
+    uri: str
+    # The version number of the document the diagnostics are published for.
+    version: int | None = None
+    # An array of diagnostic information items.
+    diagnostics: list[Diagnostic]
+
+    @property
+    def file_name(self) -> str:
+        return filename_from_uri(self.uri)
 
 
 # LSP notifications -----------------------------------------------------------
@@ -431,11 +491,15 @@ def did_close(lsp: LSPClient, uri: str | None):
 class Diagnostics:
     cursor: int = 0
     # key: file URI, value: set of Diagnostic hashes already seen
-    diagnostics: dict[str, set[int]] = field(default_factory=dict)  # ignore: UP037
+    diagnostics: dict[str, set[int]] = field(default_factory=dict)
 
     # Updates the current diagnostics with the new ones and returns the
     # list of new issues to report.
-    def update(self, uri: str, new_diagnostics: list["Diagnostic"]) -> list["Diagnostic"]:
+    def update(
+        self,
+        uri: str,
+        new_diagnostics: list[Diagnostic],
+    ) -> list[Diagnostic]:
         if uri not in self.diagnostics or not new_diagnostics:
             self.diagnostics[uri] = set()
 
@@ -491,71 +555,6 @@ def notifications(lsp: LSPClient) -> str:
         DIAGNOSTICS.cursor = next_cursor
 
 
-# LSP structs
-
-
-class Position(BaseModel):
-    # Line position in a document (zero-based).
-    line: NonNegativeInt
-    # Character offset on a line in a document (zero-based). The meaning of
-    # this offset is determined by the negotiated `PositionEncodingKind`.
-    # If the character value is greater than the line length it defaults back
-    # to the line length.
-    character: NonNegativeInt
-
-
-class Range(BaseModel):
-    # The range's start position.
-    start: Position
-    # The range's end position.
-    end: Position
-
-
-class Location(BaseModel):
-    uri: str
-    range: Range
-
-    @property
-    def file_name(self) -> str:
-        return path_from_uri(self.uri)
-
-    @property
-    def start(self) -> Position:
-        return self.range.start
-
-
-class Diagnostic(BaseModel):
-    # A diagnostic message.
-    range: Range
-    # The diagnostic's severity.
-    # # Normally optional but the "notifications" action always returns it.
-    severity: int
-    # The diagnostic's message.
-    message: str
-    # Ignored optional fields:
-    # code, codeDescription, source, tags, relatedInformation, data.
-
-    def __hash__(self) -> int:
-        return hash((self.start.line, self.start.character, self.message))
-
-    @property
-    def start(self) -> Position:
-        return self.range.start
-
-
-class PublishDiagnosticsParams(BaseModel):
-    # The URI for which diagnostic information is reported.
-    uri: str
-    # The version number of the document the diagnostics are published for.
-    version: int | None = None
-    # An array of diagnostic information items.
-    diagnostics: list[Diagnostic]
-
-    @property
-    def file_name(self) -> str:
-        return path_from_uri(self.uri)
-
-
 # Utilities -------------------------------------------------------------------
 
 
@@ -566,7 +565,7 @@ def uri_from_path(file_path: str) -> str:
     return f"file://{quote(file_path)}"
 
 
-def path_from_uri(uri: str) -> str:
+def filename_from_uri(uri: str) -> str:
     uri = urlsplit(uri)
     _, file_path = os.path.split(unquote(uri.path))
     return file_path

@@ -85,9 +85,5 @@ def parse_prompt(prompt: str) -> dict | str:
     return prompt
 
 
-def debug(*args):
-    print("===", *args, file=sys.stderr)
-
-
 if __name__ == "__main__":
     main()
